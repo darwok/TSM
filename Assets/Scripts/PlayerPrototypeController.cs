@@ -1,99 +1,76 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.Controls;
 
 /// <summary>
-/// Controlador principal del jugador en primera persona para la mecánica de visión intermitente.
-/// Administra el movimiento, rotación de cámara, destellos de luz (flash y disparo), recolección por contacto
-/// de munición ("Ammo") y piezas de llave ("KeyPiece"), e interacción con la puerta de salida ("Exit")
-/// usando una tecla configurable en el Inspector (por defecto E).
+/// Controlador principal del jugador en primera persona para la Entrega 4 (Beta).
+/// Administra movimiento, cámara, flash, disparo, inventario de piezas de llave por cada puerta del nivel
+/// e interacción con puertas intermedias y de salida mediante tecla configurable en el Inspector (E).
 /// </summary>
 [RequireComponent(typeof(CharacterController))]
 public class PlayerPrototypeController : MonoBehaviour
 {
-    // --- Constantes de configuración para evitar "magic numbers" ---
     private const float MIN_VERTICAL_LOOK_ANGLE = -85f;
     private const float MAX_VERTICAL_LOOK_ANGLE = 85f;
     private const float MOVEMENT_NOISE_THRESHOLD_SQR = 0.1f;
     private const float OFF_LIGHT_INTENSITY = 0f;
     private const float AUTO_PICKUP_TOUCH_RADIUS = 1.15f;
 
-    // --- Eventos del Patrón Observer para actualizar el HUD y la Puerta de Salida ---
+    // --- Eventos del Patrón Observer ---
     public static event Action<int> OnAmmoChanged;
     public static event Action<float> OnFlashCooldownStarted;
-    public static event Action<int, int> OnKeyPiecesChanged;
+    public static event Action<int, int> OnKeyPiecesChanged; // Para la puerta de Salida Final
+    public static event Action<int, int, int> OnSpecificDoorKeyChanged; // (doorID, collected, required)
 
     [Header("Controles (New Input System)")]
-    [Tooltip("Acción Vector2 para desplazar al personaje (WASD / Joystick izquierdo).")]
     public InputActionReference moveAction;
-    [Tooltip("Acción Vector2 para rotar la cámara (Mouse Delta / Joystick derecho).")]
     public InputActionReference lookAction;
-    [Tooltip("Acción Button para activar el flash fotográfico (Clic derecho / Tecla F / Botón UI).")]
     public InputActionReference flashAction;
-    [Tooltip("Acción Button para disparar la pistola (Clic izquierdo / Botón UI).")]
     public InputActionReference shootAction;
-    [Tooltip("Acción opcional del Input System para interactuar con la puerta (para botones en Android).")]
     public InputActionReference interactAction;
 
-    [Header("Interacción y Llaves de Salida")]
-    [Tooltip("Tecla configurable desde el Inspector para abrir la puerta cuando tienes las 3 piezas (por defecto E).")]
+    [Header("Interacción con Puertas y Llaves")]
+    [Tooltip("Tecla configurable desde el Inspector para abrir puertas desbloqueadas (por defecto E).")]
     public KeyCode interactKey = KeyCode.E;
-    [Tooltip("Piezas de llave requeridas para desbloquear la puerta de salida.")]
+    [Tooltip("Piezas de llave requeridas por cada puerta cerrada.")]
     public int requiredKeyPieces = 3;
-    [Tooltip("Piezas de llave recolectadas actualmente por el jugador.")]
-    public int collectedKeyPieces = 0;
 
     [Header("Movimiento y Cámara")]
-    [Tooltip("Velocidad de desplazamiento del jugador en metros por segundo.")]
     public float moveSpeed = 5f;
-    [Tooltip("Sensibilidad de giro de la cámara en primera persona.")]
+    [Tooltip("Sensibilidad de giro de cámara (se puede conectar directamente al Slider de Mouse Sens de tu menú de pausa).")]
     public float lookSensitivity = 0.15f;
-    [Tooltip("Transform de la cámara hija ubicada a la altura de los ojos.")]
     public Transform playerCamera;
-    [Tooltip("Bloquea y oculta el cursor al jugar en PC.")]
     public bool lockCursorOnPC = true;
 
     [Header("Mecánica Principal: Destello de Cámara")]
-    [Tooltip("Luz puntual (Point Light) hija de la cámara que ilumina el entorno.")]
     public Light flashLight;
-    [Tooltip("Duración en segundos del destello del flash antes de volver a oscuridad total.")]
     public float cameraFlashDuration = 1f;
-    [Tooltip("Intensidad máxima de la luz al activar el flash fotográfico.")]
     public float cameraFlashIntensity = 5f;
-    [Tooltip("Tiempo de espera en segundos para volver a usar el flash.")]
     public float flashCooldown = 1f;
 
     [Header("Combate y Munición")]
-    [Tooltip("Cantidad de balas con las que inicia el jugador.")]
     public int ammo = 5;
-    [Tooltip("Balas que suma cada caja de munición recolectada.")]
     public int ammoPerPickup = 3;
-    [Tooltip("Duración muy breve en segundos del fogonazo al disparar.")]
     public float gunFlashDuration = 0.08f;
-    [Tooltip("Intensidad máxima del fogonazo al disparar.")]
     public float gunFlashIntensity = 7f;
-    [Tooltip("Alcance máximo del disparo mediante Raycast al centro de la pantalla.")]
     public float shootRange = 20f;
 
     [Header("Rangos de Alerta al Enemigo")]
-    [Tooltip("Radio en metros dentro del cual los enemigos escuchan los pasos del jugador.")]
     public float walkNoiseRadius = 4f;
-    [Tooltip("Radio en metros dentro del cual los enemigos detectan el uso del flash.")]
     public float flashAlertRadius = 14f;
-    [Tooltip("Radio en metros dentro del cual los enemigos escuchan un disparo.")]
     public float gunshotAlertRadius = 25f;
 
-    // --- Variables de estado interno ---
+    // Diccionario que guarda cuántas piezas de llave lleva el jugador para cada puerta (doorID -> cantidad)
+    private readonly Dictionary<int, int> keysPerDoor = new Dictionary<int, int>();
+
     private CharacterController controller;
     private float verticalRotation = 0f;
     private float nextFlashTime = 0f;
     private Coroutine lightCoroutine;
 
-    /// <summary>
-    /// Habilita las acciones del Input System y suscribe los eventos de botones.
-    /// </summary>
     void OnEnable()
     {
         if (moveAction != null) moveAction.action.Enable();
@@ -115,9 +92,6 @@ public class PlayerPrototypeController : MonoBehaviour
         }
     }
 
-    /// <summary>
-    /// Desuscribe los eventos al desactivar el objeto para evitar referencias colgadas.
-    /// </summary>
     void OnDisable()
     {
         if (flashAction != null) flashAction.action.performed -= OnFlashPerformed;
@@ -125,9 +99,6 @@ public class PlayerPrototypeController : MonoBehaviour
         if (interactAction != null) interactAction.action.performed -= OnInteractPerformed;
     }
 
-    /// <summary>
-    /// Inicializa referencias, apaga la luz del destello y notifica la munición y llaves iniciales al HUD.
-    /// </summary>
     void Start()
     {
         controller = GetComponent<CharacterController>();
@@ -145,18 +116,9 @@ public class PlayerPrototypeController : MonoBehaviour
             flashLight.intensity = OFF_LIGHT_INTENSITY;
         }
 
-        if (EnemyAndAmmoPoolManager.Instance != null)
-        {
-            requiredKeyPieces = EnemyAndAmmoPoolManager.Instance.totalKeyPiecesRequired;
-        }
-
         OnAmmoChanged?.Invoke(ammo);
-        OnKeyPiecesChanged?.Invoke(collectedKeyPieces, requiredKeyPieces);
     }
 
-    /// <summary>
-    /// Procesa el movimiento, la rotación de cámara, la recolección por contacto y la tecla de interacción.
-    /// </summary>
     void Update()
     {
         if (Time.timeScale <= 0f) return;
@@ -168,8 +130,40 @@ public class PlayerPrototypeController : MonoBehaviour
     }
 
     /// <summary>
-    /// Lee el vector de movimiento y desplaza al jugador emitiendo ruido de pasos si camina.
+    /// Teletransporta al jugador de forma segura al punto de inicio de la zona elegida al empezar un nuevo nivel
+    /// y limpia las llaves del nivel anterior.
     /// </summary>
+    public void PrepararJugadorParaNuevoNivel(Vector3 spawnPos, int keysNeededPerDoor)
+    {
+        if (controller == null) controller = GetComponent<CharacterController>();
+
+        keysPerDoor.Clear();
+        requiredKeyPieces = keysNeededPerDoor;
+
+        controller.enabled = false;
+        transform.position = spawnPos;
+        controller.enabled = true;
+
+        OnAmmoChanged?.Invoke(ammo);
+        OnKeyPiecesChanged?.Invoke(0, requiredKeyPieces);
+    }
+
+    /// <summary>
+    /// Permite conectar el Slider de "Mouse Sens" de tu Menú de Pausa directamente a este método.
+    /// </summary>
+    public void SetMouseSensitivity(float newSensitivity)
+    {
+        lookSensitivity = newSensitivity;
+    }
+
+    /// <summary>
+    /// Devuelve cuántas piezas de llave lleva recolectadas el jugador para una puerta específica.
+    /// </summary>
+    public int GetCollectedKeysForDoor(int doorID)
+    {
+        return keysPerDoor.TryGetValue(doorID, out int count) ? count : 0;
+    }
+
     void MoverJugador()
     {
         if (moveAction == null) return;
@@ -184,9 +178,6 @@ public class PlayerPrototypeController : MonoBehaviour
         }
     }
 
-    /// <summary>
-    /// Rota horizontalmente la cápsula del jugador y verticalmente la cámara en primera persona.
-    /// </summary>
     void RotarCamara()
     {
         if (lookAction == null || playerCamera == null) return;
@@ -200,9 +191,6 @@ public class PlayerPrototypeController : MonoBehaviour
         transform.Rotate(Vector3.up * inputLook.x);
     }
 
-    /// <summary>
-    /// Garantiza que tanto las piezas de llave como la munición se recolecten al tocarlas (incluso si su Collider es Trigger).
-    /// </summary>
     void VerificarRecoleccionPorContacto()
     {
         Collider[] nearbyHits = Physics.OverlapSphere(transform.position, AUTO_PICKUP_TOUCH_RADIUS, ~0, QueryTriggerInteraction.Collide);
@@ -212,17 +200,11 @@ public class PlayerPrototypeController : MonoBehaviour
         }
     }
 
-    /// <summary>
-    /// Detecta colisiones directas del CharacterController con cajas de munición o piezas de llave.
-    /// </summary>
     void OnControllerColliderHit(ControllerColliderHit hit)
     {
         ProcesarObjetoRecolectable(hit.gameObject);
     }
 
-    /// <summary>
-    /// Evalúa si el objeto tocado es munición ("Ammo") o una pieza de llave ("KeyPiece") y lo recolecta sin presionar teclas.
-    /// </summary>
     void ProcesarObjetoRecolectable(GameObject obj)
     {
         if (obj == null || !obj.activeInHierarchy) return;
@@ -243,6 +225,9 @@ public class PlayerPrototypeController : MonoBehaviour
         }
         else if (obj.CompareTag("KeyPiece"))
         {
+            KeyPieceItem keyItem = obj.GetComponent<KeyPieceItem>();
+            int doorID = (keyItem != null) ? keyItem.targetDoorID : 0;
+
             if (EnemyAndAmmoPoolManager.Instance != null)
             {
                 EnemyAndAmmoPoolManager.Instance.ReturnKeyPieceToPool(obj);
@@ -252,46 +237,54 @@ public class PlayerPrototypeController : MonoBehaviour
                 obj.SetActive(false);
             }
 
-            collectedKeyPieces++;
-            OnKeyPiecesChanged?.Invoke(collectedKeyPieces, requiredKeyPieces);
-            Debug.Log($"¡Pieza de llave recolectada! ({collectedKeyPieces}/{requiredKeyPieces})");
+            int currentCount = GetCollectedKeysForDoor(doorID) + 1;
+            keysPerDoor[doorID] = currentCount;
+
+            OnSpecificDoorKeyChanged?.Invoke(doorID, currentCount, requiredKeyPieces);
+
+            // Si es la llave de la puerta de Salida Final, actualiza también el evento principal
+            if (EnemyAndAmmoPoolManager.Instance != null &&
+                EnemyAndAmmoPoolManager.Instance.exitDoor != null &&
+                doorID == EnemyAndAmmoPoolManager.Instance.exitDoor.doorID)
+            {
+                OnKeyPiecesChanged?.Invoke(currentCount, requiredKeyPieces);
+            }
         }
     }
 
-    /// <summary>
-    /// Revisa si el jugador presionó la tecla configurable en el Inspector (por defecto E) usando el New Input System.
-    /// </summary>
     void VerificarTeclaDeInteraccion()
     {
         if (FuePresionadaTeclaConfigurable(interactKey))
         {
-            IntentarInteractuarConPuerta();
+            IntentarInteractuarConPuertaCercana();
         }
     }
 
     private void OnInteractPerformed(InputAction.CallbackContext context)
     {
         if (Time.timeScale <= 0f) return;
-        IntentarInteractuarConPuerta();
+        IntentarInteractuarConPuertaCercana();
     }
 
     /// <summary>
-    /// Intenta abrir la puerta de salida si el jugador está dentro del rango y ya tiene las 3 piezas de llave.
+    /// Busca cualquier puerta cercana (intermedia o de salida final) y la abre si ya tienes sus 3 piezas de llave.
     /// </summary>
-    public void IntentarInteractuarConPuerta()
+    public void IntentarInteractuarConPuertaCercana()
     {
         if (EnemyAndAmmoPoolManager.Instance == null) return;
 
-        ExitDoorController exitDoor = EnemyAndAmmoPoolManager.Instance.exitDoor;
-        if (exitDoor != null)
+        foreach (ExitDoorController door in EnemyAndAmmoPoolManager.Instance.AllActiveDoors)
         {
-            exitDoor.TryInteract(transform.position, collectedKeyPieces, requiredKeyPieces);
+            if (door != null && door.gameObject.activeInHierarchy)
+            {
+                if (door.TryInteract(transform.position, this))
+                {
+                    return;
+                }
+            }
         }
     }
 
-    /// <summary>
-    /// Traduce cualquier KeyCode elegido en el Inspector al control correspondiente de Keyboard.current del New Input System.
-    /// </summary>
     bool FuePresionadaTeclaConfigurable(KeyCode keyCode)
     {
         if (Keyboard.current == null) return false;
@@ -308,7 +301,6 @@ public class PlayerPrototypeController : MonoBehaviour
             return button.wasPressedThisFrame;
         }
 
-        // Respaldo directo para la tecla E por defecto
         if (keyCode == KeyCode.E)
         {
             return Keyboard.current.eKey.wasPressedThisFrame;
@@ -337,9 +329,6 @@ public class PlayerPrototypeController : MonoBehaviour
         }
     }
 
-    /// <summary>
-    /// Activa el destello de la cámara fotográfica, inicia su enfriamiento y alerta a los enemigos en rango medio.
-    /// </summary>
     public void UsarFlashCamara()
     {
         nextFlashTime = Time.time + flashCooldown;
@@ -348,9 +337,6 @@ public class PlayerPrototypeController : MonoBehaviour
         OnFlashCooldownStarted?.Invoke(flashCooldown);
     }
 
-    /// <summary>
-    /// Consume una bala, genera el fogonazo corto del arma, verifica impacto por Raycast y alerta a los enemigos.
-    /// </summary>
     public void Disparar()
     {
         ammo--;
@@ -371,9 +357,6 @@ public class PlayerPrototypeController : MonoBehaviour
         AlertarEnemigos(gunshotAlertRadius);
     }
 
-    /// <summary>
-    /// Función reutilizable para iniciar o reiniciar la corrutina de destello con la intensidad y duración indicadas.
-    /// </summary>
     void ActivarDestello(float intensity, float duration)
     {
         if (flashLight == null) return;
@@ -385,9 +368,6 @@ public class PlayerPrototypeController : MonoBehaviour
         lightCoroutine = StartCoroutine(RutinaDestello(intensity, duration));
     }
 
-    /// <summary>
-    /// Corrutina que enciende la luz puntual y la desvanece suavemente hasta regresar a oscuridad total.
-    /// </summary>
     IEnumerator RutinaDestello(float maxIntensity, float duration)
     {
         flashLight.intensity = maxIntensity;
@@ -403,9 +383,6 @@ public class PlayerPrototypeController : MonoBehaviour
         flashLight.intensity = OFF_LIGHT_INTENSITY;
     }
 
-    /// <summary>
-    /// Notifica la posición actual del jugador a todos los enemigos activos dentro del radio especificado.
-    /// </summary>
     void AlertarEnemigos(float radius)
     {
         Collider[] hits = Physics.OverlapSphere(transform.position, radius);

@@ -156,3 +156,7 @@ MonoBehaviour:
   patrolSpeed: 1
   chaseSpeed: 2
   attackDistance: 1.6
+  emitVisualFootsteps: 1
+  patrolFootstepInterval: 1.2
+  chaseFootstepInterval: 0.7
+  audibleStepDistance: 12

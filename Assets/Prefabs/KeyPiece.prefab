@@ -15,7 +15,7 @@ GameObject:
   - component: {fileID: 4497897087164134739}
   m_Layer: 0
   m_Name: KeyPiece
-  m_TagString: Ammo
+  m_TagString: KeyPiece
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0

@@ -5,6 +5,7 @@ TagManager:
   serializedVersion: 3
   tags:
   - Ammo
+  - KeyPiece
   layers:
   - Default
   - TransparentFX

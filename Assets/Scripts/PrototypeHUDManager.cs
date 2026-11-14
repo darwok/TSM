@@ -2,36 +2,45 @@ using UnityEngine;
 using UnityEngine.SceneManagement;
 
 /// <summary>
-/// Gestor de interfaz minimalista (Patrón Observer) que dibuja la mira central, el contador de balas,
-/// las piezas de llave recolectadas (0/3), el estado del flash y los Tags / Popups dinámicos en pantalla
-/// cuando el jugador está cerca de munición ("Ammo"), una pieza de llave ("Key Piece") o la puerta ("Exit").
+/// Gestor de interfaz y flujo de escenas para la Entrega 4 (Beta).
+/// Muestra la mira central, el Nivel y Zonas activas (1 a 6), balas, llaves de la salida y los popups
+/// dinámicos en pantalla ("Ammo", "Key Piece [Zona]" y "Exit / Puerta [E]").
+/// Incluye soporte opcional para conectar tu Canvas externo de Menú de Pausa y Tutorial (de Sombra Rural).
 /// </summary>
 public class PrototypeHUDManager : MonoBehaviour
 {
-    // --- Constantes de diseño de interfaz para evitar "magic numbers" ---
     private const float CROSSHAIR_SIZE = 6f;
-    private const float HUD_BOX_WIDTH = 365f;
-    private const float HUD_BOX_HEIGHT = 140f;
+    private const float HUD_BOX_WIDTH = 380f;
+    private const float HUD_BOX_HEIGHT = 168f;
     private const float HUD_MARGIN = 16f;
-    private const float POPUP_WIDTH = 230f;
+    private const float POPUP_WIDTH = 260f;
     private const float POPUP_HEIGHT = 34f;
     private const float POPUP_WORLD_Y_OFFSET = 0.65f;
 
     [Header("Configuración del HUD y Popups de Proximidad")]
-    [Tooltip("Muestra el punto blanco central (mira), el contador de balas/llaves y los popups durante el juego.")]
     public bool showInGameHUD = true;
     [Tooltip("Distancia en metros a la que aparece en pantalla el tag/popup de Ammo, Key Piece o Exit.")]
     public float proximityPopupDistance = 3.2f;
-    [Tooltip("Nombre de la escena principal del juego para el botón Jugar / Reiniciar.")]
     public string gameSceneName = "SampleScene";
-    [Tooltip("Nombre de la escena del Menú Principal.")]
     public string mainMenuSceneName = "MainMenu";
+    public string victorySceneName = "Victory";
+    public string gameOverSceneName = "GameOver";
+    [Tooltip("Si está activo, carga las escenas dedicadas Victory / GameOver cuando termina la partida.")]
+    public bool loadDedicatedEndScenes = false;
+
+    [Header("Integración Opcional con tu Canvas de Pausa / Tutorial")]
+    [Tooltip("Arrastra aquí el panel raíz de tu Canvas de Pausa (cuando lo pases de tu otro proyecto).")]
+    public GameObject customPauseMenuCanvas;
+    [Tooltip("Arrastra aquí el panel del Tutorial dentro de tu Canvas de Pausa.")]
+    public GameObject customTutorialPanel;
 
     private int currentAmmo = 5;
-    private int collectedKeys = 0;
-    private int requiredKeys = 3;
+    private int collectedExitKeys = 0;
+    private int requiredExitKeys = 3;
     private int defeatedEnemies = 0;
     private int totalEnemies = 12;
+    private int currentLevel = 1;
+    private int activeZonesCount = 1;
     private float flashReadyTime = 0f;
     private bool gameEnded = false;
     private bool playerWon = false;
@@ -44,27 +53,23 @@ public class PrototypeHUDManager : MonoBehaviour
     private GUIStyle titleStyle;
     private GUIStyle buttonStyle;
 
-    /// <summary>
-    /// Se suscribe a los eventos del jugador y del Manager (Patrón Observer).
-    /// </summary>
     void OnEnable()
     {
         PlayerPrototypeController.OnAmmoChanged += HandleAmmoChanged;
         PlayerPrototypeController.OnFlashCooldownStarted += HandleFlashCooldown;
         PlayerPrototypeController.OnKeyPiecesChanged += HandleKeyPiecesChanged;
         EnemyAndAmmoPoolManager.OnEnemyProgressChanged += HandleEnemyProgressChanged;
+        EnemyAndAmmoPoolManager.OnLevelAndZonesChanged += HandleLevelAndZonesChanged;
         EnemyAndAmmoPoolManager.OnGameEnded += HandleGameEnded;
     }
 
-    /// <summary>
-    /// Se desuscribe de todos los eventos al desactivarse para evitar fugas de memoria.
-    /// </summary>
     void OnDisable()
     {
         PlayerPrototypeController.OnAmmoChanged -= HandleAmmoChanged;
         PlayerPrototypeController.OnFlashCooldownStarted -= HandleFlashCooldown;
         PlayerPrototypeController.OnKeyPiecesChanged -= HandleKeyPiecesChanged;
         EnemyAndAmmoPoolManager.OnEnemyProgressChanged -= HandleEnemyProgressChanged;
+        EnemyAndAmmoPoolManager.OnLevelAndZonesChanged -= HandleLevelAndZonesChanged;
         EnemyAndAmmoPoolManager.OnGameEnded -= HandleGameEnded;
     }
 
@@ -78,20 +83,13 @@ public class PrototypeHUDManager : MonoBehaviour
         playerController = FindFirstObjectByType<PlayerPrototypeController>();
     }
 
-    private void HandleAmmoChanged(int newAmmo)
-    {
-        currentAmmo = newAmmo;
-    }
-
-    private void HandleFlashCooldown(float cooldownDuration)
-    {
-        flashReadyTime = Time.time + cooldownDuration;
-    }
+    private void HandleAmmoChanged(int newAmmo) => currentAmmo = newAmmo;
+    private void HandleFlashCooldown(float cooldownDuration) => flashReadyTime = Time.time + cooldownDuration;
 
     private void HandleKeyPiecesChanged(int collected, int required)
     {
-        collectedKeys = collected;
-        requiredKeys = required;
+        collectedExitKeys = collected;
+        requiredExitKeys = required;
     }
 
     private void HandleEnemyProgressChanged(int defeated, int total)
@@ -100,22 +98,31 @@ public class PrototypeHUDManager : MonoBehaviour
         totalEnemies = total;
     }
 
+    private void HandleLevelAndZonesChanged(int level, int zones)
+    {
+        currentLevel = level;
+        activeZonesCount = zones;
+    }
+
     private void HandleGameEnded(bool won)
     {
         gameEnded = true;
         playerWon = won;
+
+        if (loadDedicatedEndScenes)
+        {
+            Time.timeScale = 1f;
+            SceneManager.LoadScene(won ? victorySceneName : gameOverSceneName);
+        }
     }
 
-    /// <summary>
-    /// Dibuja la mira discreta, el panel de estado (balas y llaves), los popups de proximidad y la pantalla final.
-    /// </summary>
     void OnGUI()
     {
         if (!showInGameHUD) return;
+        if (customPauseMenuCanvas != null && customPauseMenuCanvas.activeInHierarchy) return;
 
         InicializarEstilosGUI();
 
-        // 1. Mira central discreta y Popups de proximidad ("Ammo", "Key Piece", "Exit")
         if (!gameEnded)
         {
             float centerX = (Screen.width - CROSSHAIR_SIZE) * 0.5f;
@@ -127,7 +134,6 @@ public class PrototypeHUDManager : MonoBehaviour
             DibujarPopupsDeProximidad();
         }
 
-        // 2. Panel superior izquierdo: Balas, Piezas de Llave (0/3), Estado del Flash y Enemigos
         Rect hudRect = new Rect(HUD_MARGIN, HUD_MARGIN, HUD_BOX_WIDTH, HUD_BOX_HEIGHT);
         GUI.Box(hudRect, GUIContent.none);
 
@@ -135,29 +141,27 @@ public class PrototypeHUDManager : MonoBehaviour
             ? "LISTO [Clic Der / F]"
             : $"RECARGANDO ({(flashReadyTime - Time.time):F1}s)";
 
-        string keyStatus = (collectedKeys >= requiredKeys)
-            ? $"{collectedKeys} / {requiredKeys} (¡SALIDA ILUMINADA!)"
-            : $"{collectedKeys} / {requiredKeys}";
+        string keyStatus = (collectedExitKeys >= requiredExitKeys)
+            ? $"{collectedExitKeys} / {requiredExitKeys} (¡SALIDA ILUMINADA!)"
+            : $"{collectedExitKeys} / {requiredExitKeys}";
 
         GUI.Label(new Rect(HUD_MARGIN + 12f, HUD_MARGIN + 10f, HUD_BOX_WIDTH - 20f, 26f),
-            $"Balas disponibles: {currentAmmo}", hudTextStyle);
+            $"Nivel {currentLevel} (Zonas activas: {activeZonesCount}/6)", hudTextStyle);
         GUI.Label(new Rect(HUD_MARGIN + 12f, HUD_MARGIN + 38f, HUD_BOX_WIDTH - 20f, 26f),
-            $"Piezas de Llave: {keyStatus}", hudTextStyle);
+            $"Balas disponibles: {currentAmmo}", hudTextStyle);
         GUI.Label(new Rect(HUD_MARGIN + 12f, HUD_MARGIN + 66f, HUD_BOX_WIDTH - 20f, 26f),
-            $"Flash de Cámara: {flashStatus}", hudTextStyle);
+            $"Llaves de Salida (Exit): {keyStatus}", hudTextStyle);
         GUI.Label(new Rect(HUD_MARGIN + 12f, HUD_MARGIN + 94f, HUD_BOX_WIDTH - 20f, 26f),
+            $"Flash de Cámara: {flashStatus}", hudTextStyle);
+        GUI.Label(new Rect(HUD_MARGIN + 12f, HUD_MARGIN + 122f, HUD_BOX_WIDTH - 20f, 26f),
             $"Enemigos eliminados: {defeatedEnemies} / {totalEnemies}", hudTextStyle);
 
-        // 3. Pantalla superpuesta de Victoria o Derrota
-        if (gameEnded)
+        if (gameEnded && !loadDedicatedEndScenes)
         {
             DibujarPantallaFinDePartida();
         }
     }
 
-    /// <summary>
-    /// Muestra en pantalla un tag/popup flotante cuando el jugador está cerca de munición, piezas de llave o la puerta.
-    /// </summary>
     void DibujarPopupsDeProximidad()
     {
         if (EnemyAndAmmoPoolManager.Instance == null) return;
@@ -167,58 +171,62 @@ public class PrototypeHUDManager : MonoBehaviour
 
         Vector3 playerPos = playerController.transform.position;
 
-        // 1. Popups para cajas de munición cercanas ("Ammo")
+        // 1. Popups para cajas de munición ("Ammo")
         foreach (GameObject ammoObj in EnemyAndAmmoPoolManager.Instance.ActiveAmmoPickups)
         {
             if (ammoObj != null && ammoObj.activeInHierarchy)
             {
-                float dist = Vector3.Distance(playerPos, ammoObj.transform.position);
-                if (dist <= proximityPopupDistance)
+                if (Vector3.Distance(playerPos, ammoObj.transform.position) <= proximityPopupDistance)
                 {
                     DibujarEtiquetaEnPantalla(ammoObj.transform.position + Vector3.up * POPUP_WORLD_Y_OFFSET, "Ammo");
                 }
             }
         }
 
-        // 2. Popups para piezas de llave cercanas ("Key Piece")
+        // 2. Popups para piezas de llave ("Key Piece")
         foreach (GameObject keyObj in EnemyAndAmmoPoolManager.Instance.ActiveKeyPieces)
         {
             if (keyObj != null && keyObj.activeInHierarchy)
             {
-                float dist = Vector3.Distance(playerPos, keyObj.transform.position);
-                if (dist <= proximityPopupDistance)
+                if (Vector3.Distance(playerPos, keyObj.transform.position) <= proximityPopupDistance)
                 {
-                    DibujarEtiquetaEnPantalla(keyObj.transform.position + Vector3.up * POPUP_WORLD_Y_OFFSET, "Key Piece");
+                    KeyPieceItem item = keyObj.GetComponent<KeyPieceItem>();
+                    string label = (item != null && !string.IsNullOrEmpty(item.keyDisplayName))
+                        ? item.keyDisplayName
+                        : "Key Piece";
+                    DibujarEtiquetaEnPantalla(keyObj.transform.position + Vector3.up * POPUP_WORLD_Y_OFFSET, label);
                 }
             }
         }
 
-        // 3. Popup para la puerta de salida cercana ("Exit") indicando la tecla configurada en el Inspector
-        ExitDoorController exitDoor = EnemyAndAmmoPoolManager.Instance.exitDoor;
-        if (exitDoor != null && exitDoor.gameObject.activeInHierarchy)
+        // 3. Popups para todas las puertas cerradas o desbloqueadas (intermedias y Exit)
+        string keyName = playerController.interactKey.ToString();
+        foreach (ExitDoorController door in EnemyAndAmmoPoolManager.Instance.AllActiveDoors)
         {
-            float distToDoor = Vector3.Distance(playerPos, exitDoor.transform.position);
-            float maxDoorPopupDist = Mathf.Max(proximityPopupDistance, exitDoor.interactionDistance + 0.5f);
+            if (door == null || !door.gameObject.activeInHierarchy) continue;
+            if (door.estadoActual == ExitDoorController.EstadoPuerta.Abierta ||
+                door.estadoActual == ExitDoorController.EstadoPuerta.PasoLibreAbierta)
+                continue;
+
+            float distToDoor = Vector3.Distance(playerPos, door.transform.position);
+            float maxDoorPopupDist = Mathf.Max(proximityPopupDistance, door.interactionDistance + 0.5f);
 
             if (distToDoor <= maxDoorPopupDist)
             {
-                string keyName = playerController.interactKey.ToString();
-                string exitLabel = (collectedKeys >= requiredKeys)
-                    ? $"Exit [{keyName}]"
-                    : $"Exit (Llaves: {collectedKeys}/{requiredKeys})";
+                int haveKeys = playerController.GetCollectedKeysForDoor(door.doorID);
+                int needKeys = door.requiredKeysForThisDoor;
+                string doorLabel = (haveKeys >= needKeys)
+                    ? $"{door.doorDisplayName} [{keyName}]"
+                    : $"{door.doorDisplayName} ({haveKeys}/{needKeys})";
 
-                DibujarEtiquetaEnPantalla(exitDoor.transform.position + Vector3.up * 0.5f, exitLabel);
+                DibujarEtiquetaEnPantalla(door.transform.position + Vector3.up * 0.5f, doorLabel);
             }
         }
     }
 
-    /// <summary>
-    /// Convierte la posición 3D del objeto a coordenadas de pantalla 2D (o lo muestra abajo al centro si está a los pies).
-    /// </summary>
     void DibujarEtiquetaEnPantalla(Vector3 worldPos, string labelText)
     {
         Vector3 screenPos = mainCam.WorldToScreenPoint(worldPos);
-
         float rectX;
         float rectY;
 
@@ -229,7 +237,6 @@ public class PrototypeHUDManager : MonoBehaviour
         }
         else
         {
-            // Si el objeto está justo a las espaldas/pies dentro del radio corto, se muestra en la parte inferior central
             rectX = (Screen.width - POPUP_WIDTH) * 0.5f;
             rectY = Screen.height - 95f;
         }
@@ -244,7 +251,7 @@ public class PrototypeHUDManager : MonoBehaviour
         {
             hudTextStyle = new GUIStyle(GUI.skin.label)
             {
-                fontSize = 17,
+                fontSize = 16,
                 fontStyle = FontStyle.Bold
             };
             hudTextStyle.normal.textColor = new Color(0.9f, 0.94f, 1f, 1f);
@@ -254,18 +261,18 @@ public class PrototypeHUDManager : MonoBehaviour
         {
             popupStyle = new GUIStyle(GUI.skin.box)
             {
-                fontSize = 18,
+                fontSize = 17,
                 fontStyle = FontStyle.Bold,
                 alignment = TextAnchor.MiddleCenter
             };
-            popupStyle.normal.textColor = new Color(1f, 0.92f, 0.45f, 1f);
+            popupStyle.normal.textColor = new Color(0f, 0.95f, 1f, 1f);
         }
 
         if (titleStyle == null)
         {
             titleStyle = new GUIStyle(GUI.skin.label)
             {
-                fontSize = 30,
+                fontSize = 28,
                 fontStyle = FontStyle.Bold,
                 alignment = TextAnchor.MiddleCenter
             };
@@ -275,7 +282,7 @@ public class PrototypeHUDManager : MonoBehaviour
         {
             buttonStyle = new GUIStyle(GUI.skin.button)
             {
-                fontSize = 20,
+                fontSize = 19,
                 fontStyle = FontStyle.Bold
             };
         }
@@ -284,28 +291,33 @@ public class PrototypeHUDManager : MonoBehaviour
     void DibujarPantallaFinDePartida()
     {
         float panelW = 500f;
-        float panelH = 240f;
+        float panelH = 260f;
         float panelX = (Screen.width - panelW) * 0.5f;
         float panelY = (Screen.height - panelH) * 0.5f;
 
         GUI.Box(new Rect(panelX, panelY, panelW, panelH), GUIContent.none);
 
         titleStyle.normal.textColor = playerWon ? new Color(0.4f, 0.95f, 0.5f) : new Color(0.95f, 0.3f, 0.3f);
-        string titulo = playerWon ? "¡ABRISTE LA PUERTA Y ESCAPASTE!" : "¡TE ALCANZARON EN LA OSCURIDAD!";
-        GUI.Label(new Rect(panelX + 20f, panelY + 25f, panelW - 40f, 50f), titulo, titleStyle);
+        string titulo = playerWon ? "¡ABRISTE LA SALIDA Y ESCAPASTE!" : "¡TE ALCANZARON EN LA OSCURIDAD!";
+        GUI.Label(new Rect(panelX + 20f, panelY + 20f, panelW - 40f, 45f), titulo, titleStyle);
 
-        if (GUI.Button(new Rect(panelX + 80f, panelY + 100f, panelW - 160f, 48f), "Reiniciar Partida", buttonStyle))
+        if (GUI.Button(new Rect(panelX + 80f, panelY + 80f, panelW - 160f, 45f), "Reiniciar Nivel", buttonStyle))
         {
             ReiniciarNivelActual();
         }
 
-        if (GUI.Button(new Rect(panelX + 80f, panelY + 162f, panelW - 160f, 48f), "Salir del Juego", buttonStyle))
+        if (GUI.Button(new Rect(panelX + 80f, panelY + 135f, panelW - 160f, 45f), "Menú Principal", buttonStyle))
+        {
+            CargarMenuPrincipal();
+        }
+
+        if (GUI.Button(new Rect(panelX + 80f, panelY + 190f, panelW - 160f, 45f), "Salir del Juego", buttonStyle))
         {
             SalirDelJuego();
         }
     }
 
-    // --- Funciones públicas para conectar también a botones UI de las escenas MainMenu, Victory y GameOver ---
+    // --- Funciones públicas para botones de MainMenu, Victory, GameOver y tu Canvas de Pausa ---
 
     public void ReiniciarNivelActual()
     {
@@ -323,6 +335,14 @@ public class PrototypeHUDManager : MonoBehaviour
     {
         Time.timeScale = 1f;
         SceneManager.LoadScene(mainMenuSceneName);
+    }
+
+    public void AbrirCerrarTutorial(bool mostrar)
+    {
+        if (customTutorialPanel != null)
+        {
+            customTutorialPanel.SetActive(mostrar);
+        }
     }
 
     public void SalirDelJuego()

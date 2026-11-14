@@ -2,8 +2,9 @@ using UnityEngine;
 using UnityEngine.AI;
 
 /// <summary>
-/// Inteligencia artificial del enemigo basada en el patrón State (Máquina de Estados Finitos: Patrulla, Persecución y Ataque).
-/// Se integra con el Object Pool y emite ondas visuales en el piso al caminar cerca del jugador para simular el sonido en la oscuridad.
+/// Inteligencia artificial del enemigo basada en el patrón State (Patrulla, Persecución y Ataque).
+/// Calcula la posición exacta de la planta de los pies del cilindro/cápsula para que las ondas de ruido
+/// salgan al ras del piso y nunca del estómago/centro del enemigo.
 /// </summary>
 [RequireComponent(typeof(NavMeshAgent))]
 public class EnemyBlindAI : MonoBehaviour
@@ -12,10 +13,9 @@ public class EnemyBlindAI : MonoBehaviour
     private const float PATROL_ARRIVAL_THRESHOLD = 0.5f;
     private const float CHASE_ARRIVAL_THRESHOLD = 0.6f;
     private const float MOVING_VELOCITY_THRESHOLD_SQR = 0.05f;
+    private const float GROUND_RAYCAST_HEIGHT = 1.5f;
+    private const float GROUND_RAYCAST_DISTANCE = 4f;
 
-    /// <summary>
-    /// Estados posibles del enemigo dentro de su Máquina de Estados Finitos (Patrón State).
-    /// </summary>
     public enum Estado
     {
         Patrulla,
@@ -41,18 +41,22 @@ public class EnemyBlindAI : MonoBehaviour
     [Tooltip("Distancia en metros a la que alcanza y ataca al jugador cuerpo a cuerpo.")]
     public float attackDistance = 1.6f;
 
-    [Header("Guía Visual de Ruido (Ondas de Pasos en el Piso)")]
-    [Tooltip("Activa la emisión de aros tenues en el suelo cuando camina cerca del jugador.")]
+    [Header("Guía Visual de Ruido (Posición en los Pies)")]
+    [Tooltip("Activa la emisión de aros cyan en el suelo cuando camina cerca del jugador.")]
     public bool emitVisualFootsteps = true;
+    [Tooltip("Transform opcional en los pies del enemigo. Si se deja vacío, calcula automáticamente el punto más bajo del Collider/ Piso.")]
+    public Transform customFootPoint;
+    [Tooltip("Ajuste fino de altura Y sobre el suelo para las ondas de los pies (por defecto 0.03 para que no parpadee con el piso).")]
+    public float footstepGroundOffsetY = 0.03f;
     [Tooltip("Intervalo en segundos entre cada onda de paso cuando camina en Patrulla.")]
     public float patrolFootstepInterval = 0.75f;
     [Tooltip("Intervalo más rápido en segundos entre cada onda cuando corre en Persecución.")]
     public float chaseFootstepInterval = 0.42f;
     [Tooltip("Distancia máxima al jugador dentro de la cual se dibujan las ondas de pasos en el piso.")]
-    public float audibleStepDistance = 12f;
+    public float audibleStepDistance = 14f;
 
-    // --- Variables internas ---
     private NavMeshAgent agent;
+    private Collider enemyCollider;
     private float waitTimer = 0f;
     private float footstepTimer = 0f;
     private Vector3 ultimaPosicionDetectada;
@@ -61,6 +65,7 @@ public class EnemyBlindAI : MonoBehaviour
     void Awake()
     {
         agent = GetComponent<NavMeshAgent>();
+        enemyCollider = GetComponentInChildren<Collider>();
     }
 
     void Start()
@@ -68,9 +73,6 @@ public class EnemyBlindAI : MonoBehaviour
         BuscarJugador();
     }
 
-    /// <summary>
-    /// Localiza la referencia al Transform del jugador mediante su Tag "Player".
-    /// </summary>
     void BuscarJugador()
     {
         if (playerTransform == null)
@@ -85,13 +87,14 @@ public class EnemyBlindAI : MonoBehaviour
 
     /// <summary>
     /// Inicializa o reinicia el enemigo al salir del Object Pool colocándolo de forma segura sobre el NavMesh.
+    /// Permite escalar ligeramente su velocidad en niveles avanzados.
     /// </summary>
-    public void ActivarDesdePool(Vector3 spawnPosition)
+    public void ActivarDesdePool(Vector3 spawnPosition, float speedMultiplier = 1f)
     {
         if (agent == null) agent = GetComponent<NavMeshAgent>();
+        if (enemyCollider == null) enemyCollider = GetComponentInChildren<Collider>();
         BuscarJugador();
 
-        // Reiniciamos posición y agente para evitar estados sucios de la vida anterior
         agent.enabled = false;
         transform.position = spawnPosition;
         gameObject.SetActive(true);
@@ -101,29 +104,24 @@ public class EnemyBlindAI : MonoBehaviour
         {
             agent.Warp(spawnPosition);
             estadoActual = Estado.Patrulla;
-            agent.speed = patrolSpeed;
+            agent.speed = patrolSpeed * speedMultiplier;
             waitTimer = 0f;
             footstepTimer = 0f;
             ElegirNuevoPuntoPatrulla();
         }
     }
 
-    /// <summary>
-    /// Ejecuta la lógica del estado actual y actualiza la guía visual de pasos en cada cuadro.
-    /// </summary>
     void Update()
     {
         if (agent == null || !agent.isActiveAndEnabled || !agent.isOnNavMesh) return;
         if (Time.timeScale <= 0f) return;
 
-        // Verificar transición al estado de Ataque Cuerpo a Cuerpo
         if (playerTransform != null && Vector3.Distance(transform.position, playerTransform.position) <= attackDistance)
         {
             EjecutarAtaque();
             return;
         }
 
-        // Ejecutar lógica según el estado actual (Patrulla o Persecución)
         switch (estadoActual)
         {
             case Estado.Patrulla:
@@ -135,13 +133,9 @@ public class EnemyBlindAI : MonoBehaviour
                 break;
         }
 
-        // Emitir onda visual en el suelo si se está moviendo cerca del jugador
         ActualizarOndasDePasos();
     }
 
-    /// <summary>
-    /// Lógica del estado Patrulla: camina hacia un punto aleatorio, espera y elige otro.
-    /// </summary>
     void ActualizarEstadoPatrulla()
     {
         if (!agent.pathPending && agent.remainingDistance <= PATROL_ARRIVAL_THRESHOLD)
@@ -155,9 +149,6 @@ public class EnemyBlindAI : MonoBehaviour
         }
     }
 
-    /// <summary>
-    /// Lógica del estado Persecución: corre hacia el último estímulo detectado; si llega y no está el jugador, vuelve a Patrulla.
-    /// </summary>
     void ActualizarEstadoPersecucion()
     {
         if (!agent.pathPending && agent.remainingDistance <= CHASE_ARRIVAL_THRESHOLD)
@@ -169,9 +160,6 @@ public class EnemyBlindAI : MonoBehaviour
         }
     }
 
-    /// <summary>
-    /// Lógica del estado Ataque: detiene la partida y notifica la derrota al Manager.
-    /// </summary>
     void EjecutarAtaque()
     {
         estadoActual = Estado.Ataque;
@@ -186,14 +174,14 @@ public class EnemyBlindAI : MonoBehaviour
     }
 
     /// <summary>
-    /// Genera periódicamente un aro visual en el piso desde el Object Pool cuando el enemigo camina cerca del jugador.
+    /// Calcula la altura exacta del suelo bajo los pies del enemigo (evitando que salga de su cintura/estómago)
+    /// y solicita una onda al Object Pool.
     /// </summary>
     void ActualizarOndasDePasos()
     {
         if (!emitVisualFootsteps || playerTransform == null || EnemyAndAmmoPoolManager.Instance == null)
             return;
 
-        // Solo emite ondas si realmente se está desplazando y está dentro de la distancia audible
         if (agent.velocity.sqrMagnitude < MOVING_VELOCITY_THRESHOLD_SQR)
             return;
 
@@ -208,13 +196,42 @@ public class EnemyBlindAI : MonoBehaviour
         {
             footstepTimer = 0f;
             bool isChasing = (estadoActual == Estado.Persecucion);
-            EnemyAndAmmoPoolManager.Instance.SpawnFootstepRipple(transform.position, isChasing);
+            Vector3 exactFootPos = ObtenerPosicionExactaDeLosPies();
+            EnemyAndAmmoPoolManager.Instance.SpawnFootstepRipple(exactFootPos, isChasing);
         }
     }
 
     /// <summary>
-    /// Cambia al enemigo al estado Persecución al detectar pasos, el flash de la cámara o un disparo.
+    /// Obtiene la coordenada Y real al nivel del piso para que las ondas nunca salgan del centro del cilindro.
+    /// Prioriza: 1) customFootPoint si fue asignado, 2) el borde inferior del Collider (bounds.min.y),
+    /// 3) muestreo directo en el NavMesh bajo el enemigo.
     /// </summary>
+    Vector3 ObtenerPosicionExactaDeLosPies()
+    {
+        if (customFootPoint != null)
+        {
+            return customFootPoint.position + Vector3.up * footstepGroundOffsetY;
+        }
+
+        Vector3 pos = transform.position;
+        float groundY = pos.y;
+
+        if (enemyCollider != null)
+        {
+            groundY = enemyCollider.bounds.min.y;
+        }
+        else if (NavMesh.SamplePosition(pos, out NavMeshHit navHit, GROUND_RAYCAST_DISTANCE, NavMesh.AllAreas))
+        {
+            groundY = navHit.position.y;
+        }
+        else if (agent != null)
+        {
+            groundY = pos.y - (agent.height * 0.5f);
+        }
+
+        return new Vector3(pos.x, groundY + footstepGroundOffsetY, pos.z);
+    }
+
     public void EscucharEstimulo(Vector3 posicionOrigen)
     {
         if (!gameObject.activeInHierarchy || agent == null || !agent.isActiveAndEnabled || !agent.isOnNavMesh)
@@ -226,17 +243,11 @@ public class EnemyBlindAI : MonoBehaviour
         agent.SetDestination(ultimaPosicionDetectada);
     }
 
-    /// <summary>
-    /// Sobrecarga con tilde para mantener compatibilidad con llamadas anteriores.
-    /// </summary>
     public void EscucharEstímulo(Vector3 posicionOrigen)
     {
         EscucharEstimulo(posicionOrigen);
     }
 
-    /// <summary>
-    /// Busca un punto aleatorio caminable dentro del NavMesh y lo asigna como destino de patrulla.
-    /// </summary>
     void ElegirNuevoPuntoPatrulla()
     {
         if (agent == null || !agent.isActiveAndEnabled || !agent.isOnNavMesh) return;
@@ -248,9 +259,6 @@ public class EnemyBlindAI : MonoBehaviour
         }
     }
 
-    /// <summary>
-    /// Desactiva al enemigo al recibir un disparo y lo devuelve al Object Pool.
-    /// </summary>
     public void RecibirDisparo()
     {
         if (!gameObject.activeInHierarchy) return;
