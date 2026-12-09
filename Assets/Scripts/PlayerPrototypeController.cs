@@ -131,7 +131,7 @@ public class PlayerPrototypeController : MonoBehaviour
 
     /// <summary>
     /// Teletransporta al jugador de forma segura al punto de inicio de la zona elegida al empezar un nuevo nivel
-    /// y limpia las llaves del nivel anterior.
+    /// (sincronizando físicas de CharacterController en Unity 6) y limpia las llaves del nivel anterior.
     /// </summary>
     public void PrepararJugadorParaNuevoNivel(Vector3 spawnPos, int keysNeededPerDoor)
     {
@@ -140,9 +140,10 @@ public class PlayerPrototypeController : MonoBehaviour
         keysPerDoor.Clear();
         requiredKeyPieces = keysNeededPerDoor;
 
-        controller.enabled = false;
+        if (controller != null) controller.enabled = false;
         transform.position = spawnPos;
-        controller.enabled = true;
+        Physics.SyncTransforms();
+        if (controller != null) controller.enabled = true;
 
         OnAmmoChanged?.Invoke(ammo);
         OnKeyPiecesChanged?.Invoke(0, requiredKeyPieces);

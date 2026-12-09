@@ -5,8 +5,8 @@ using UnityEngine.AI;
 /// <summary>
 /// Controlador universal de Puerta (sirve tanto para puertas intermedias que conectan dos zonas
 /// como para la Puerta de Salida Final "Exit").
-/// Soporta paso libre (sin llave), bloqueo por 3 piezas de llave específicas de esa puerta con
-/// contorno parpadeante lento al desbloquearse, y personalización completa en el Inspector.
+/// Guarda una copia de su configuración original del Inspector al iniciar la escena para poder
+/// restaurarse limpiamente entre niveles si en algún nivel fue convertida dinámicamente en "Exit".
 /// </summary>
 public class ExitDoorController : MonoBehaviour
 {
@@ -18,23 +18,24 @@ public class ExitDoorController : MonoBehaviour
         PasoLibreAbierta,
         Bloqueada,
         DesbloqueadaParpadeando,
-        Abierta
+        Abierta,
+        SelladaInactiva
     }
 
     [Header("Identificación y Tipo de Puerta")]
-    [Tooltip("ID único de esta puerta (ej. 10 para Puerta Zona 2, 99 para Salida Final).")]
+    [Tooltip("ID único de esta puerta (configurado en Inspector).")]
     public int doorID = 0;
     [Tooltip("Nombre que mostrará en los popups y llaves asociadas (ej. Puerta Galería o Exit).")]
-    public string doorDisplayName = "Exit";
-    [Tooltip("Marca esta casilla si esta es la Puerta de Salida Final que te hace ganar/pasar al siguiente nivel.")]
-    public bool isFinalExitDoor = true;
+    public string doorDisplayName = "Puerta";
+    [Tooltip("Marca esta casilla ÚNICAMENTE en la Puerta de Salida Final (Exit). En puertas intermedias déjala desmarcada.")]
+    public bool isFinalExitDoor = false;
     [Tooltip("Cantidad de piezas de llave de esta puerta necesarias para desbloquearla (por defecto 3).")]
     public int requiredKeysForThisDoor = 3;
 
     [Header("Conexión entre Zonas (Para Puertas Intermedias)")]
-    [Tooltip("Primera zona que conecta esta puerta.")]
+    [Tooltip("Primera zona que conecta esta puerta (en la puerta Exit, asigna la zona donde está ubicada).")]
     public ZoneRoomNode connectedZoneA;
-    [Tooltip("Segunda zona que conecta esta puerta.")]
+    [Tooltip("Segunda zona que conecta esta puerta (en la puerta Exit, déjalo vacío).")]
     public ZoneRoomNode connectedZoneB;
     [Tooltip("Objeto visual/collider de la hoja de la puerta que se apaga al abrir una puerta intermedia (si se deja vacío, usa este mismo objeto).")]
     public GameObject doorSolidPanel;
@@ -59,10 +60,36 @@ public class ExitDoorController : MonoBehaviour
     [Tooltip("Intensidad máxima del contorno durante el parpadeo.")]
     public float maxOutlineBrightness = 0.85f;
 
+    // --- Snapshot de la configuración original del Inspector ---
+    private bool hasSavedInitialConfig = false;
+    private int initialDoorID;
+    private string initialDisplayName;
+    private bool initialIsFinalExitDoor;
+    private int initialRequiredKeys;
+    private Color initialOutlineGlowColor;
+
     private readonly List<Renderer> activeOutlineRenderers = new List<Renderer>();
     private Material runtimeOutlineMaterial;
     private Collider doorCollider;
     private NavMeshObstacle navObstacle;
+
+    public string InitialDisplayName
+    {
+        get
+        {
+            GuardarConfiguracionInicialSiFalta();
+            return initialDisplayName;
+        }
+    }
+
+    public bool InitialIsFinalExitDoor
+    {
+        get
+        {
+            GuardarConfiguracionInicialSiFalta();
+            return initialIsFinalExitDoor;
+        }
+    }
 
     void OnEnable()
     {
@@ -76,6 +103,7 @@ public class ExitDoorController : MonoBehaviour
 
     void Awake()
     {
+        GuardarConfiguracionInicialSiFalta();
         doorCollider = GetComponent<Collider>();
         navObstacle = GetComponent<NavMeshObstacle>();
         InicializarMarcoDeContorno();
@@ -91,11 +119,44 @@ public class ExitDoorController : MonoBehaviour
     }
 
     /// <summary>
-    /// Configura esta puerta al inicio del nivel como paso libre (abierta desde el principio)
-    /// o como puerta cerrada que requiere 3 piezas de llave de su color.
+    /// Captura una sola vez los valores originales configurados en el Inspector antes de que
+    /// el generador de niveles los modifique temporalmente.
+    /// </summary>
+    public void GuardarConfiguracionInicialSiFalta()
+    {
+        if (hasSavedInitialConfig) return;
+
+        initialDoorID = doorID;
+        initialDisplayName = doorDisplayName;
+        initialIsFinalExitDoor = isFinalExitDoor;
+        initialRequiredKeys = requiredKeysForThisDoor;
+        initialOutlineGlowColor = outlineGlowColor;
+        hasSavedInitialConfig = true;
+    }
+
+    /// <summary>
+    /// Restaura exactamente el ID, nombre, tipo (Exit/intermedia), cantidad de llaves y color
+    /// con los que configuraste esta puerta en el Inspector.
+    /// </summary>
+    public void RestaurarConfiguracionOriginal()
+    {
+        GuardarConfiguracionInicialSiFalta();
+
+        doorID = initialDoorID;
+        doorDisplayName = initialDisplayName;
+        isFinalExitDoor = initialIsFinalExitDoor;
+        requiredKeysForThisDoor = initialRequiredKeys;
+        outlineGlowColor = initialOutlineGlowColor;
+    }
+
+    /// <summary>
+    /// Configura esta puerta al inicio del nivel como paso libre (abierta desde el principio),
+    /// como puerta intermedia con llave o temporalmente como puerta Exit del nivel.
     /// </summary>
     public void ConfigurarPuertaParaNivel(int id, string displayName, Color color, int keysNeeded, bool isFinalExit, bool startOpenFreePassage)
     {
+        GuardarConfiguracionInicialSiFalta();
+
         doorID = id;
         doorDisplayName = displayName;
         outlineGlowColor = color;
@@ -133,6 +194,17 @@ public class ExitDoorController : MonoBehaviour
     }
 
     /// <summary>
+    /// Restaura los datos originales del Inspector y sella físicamente una puerta que no participa en el nivel actual.
+    /// Impide el paso y evita mostrar popups engañosos de llaves (0/3).
+    /// </summary>
+    public void SellarPuertaFueraDeNivel()
+    {
+        RestaurarConfiguracionOriginal();
+        RestaurarPuertaCerrada();
+        estadoActual = EstadoPuerta.SelladaInactiva;
+    }
+
+    /// <summary>
     /// Abre físicamente una puerta intermedia para permitir el paso entre dos zonas conectadas.
     /// </summary>
     void AbrirPasoFisicoDePuertaIntermedia(bool isFreePassageFromStart)
@@ -159,7 +231,10 @@ public class ExitDoorController : MonoBehaviour
     private void HandleSpecificDoorKeyChanged(int changedDoorID, int collectedCount, int requiredCount)
     {
         if (changedDoorID != doorID) return;
-        if (estadoActual == EstadoPuerta.Abierta || estadoActual == EstadoPuerta.PasoLibreAbierta) return;
+        if (estadoActual == EstadoPuerta.Abierta ||
+            estadoActual == EstadoPuerta.PasoLibreAbierta ||
+            estadoActual == EstadoPuerta.SelladaInactiva)
+            return;
 
         if (collectedCount >= requiredKeysForThisDoor && requiredKeysForThisDoor > 0)
         {
@@ -174,7 +249,9 @@ public class ExitDoorController : MonoBehaviour
     /// </summary>
     public bool TryInteract(Vector3 playerPosition, PlayerPrototypeController player)
     {
-        if (estadoActual == EstadoPuerta.Abierta || estadoActual == EstadoPuerta.PasoLibreAbierta)
+        if (estadoActual == EstadoPuerta.Abierta ||
+            estadoActual == EstadoPuerta.PasoLibreAbierta ||
+            estadoActual == EstadoPuerta.SelladaInactiva)
             return false;
 
         float distance = Vector3.Distance(transform.position, playerPosition);
@@ -207,9 +284,6 @@ public class ExitDoorController : MonoBehaviour
         }
     }
 
-    /// <summary>
-    /// Usa las barras asignadas en el Inspector o genera automáticamente las 4 barras del contorno si la lista está vacía.
-    /// </summary>
     void InicializarMarcoDeContorno()
     {
         if (runtimeOutlineMaterial == null)
@@ -230,7 +304,6 @@ public class ExitDoorController : MonoBehaviour
 
         if (activeOutlineRenderers.Count > 0) return;
 
-        // Si el usuario asignó sus propias barras en el Inspector, las usamos directamente
         if (customOutlineRenderers != null && customOutlineRenderers.Count > 0)
         {
             foreach (Renderer r in customOutlineRenderers)

@@ -199,13 +199,14 @@ public class PrototypeHUDManager : MonoBehaviour
             }
         }
 
-        // 3. Popups para todas las puertas cerradas o desbloqueadas (intermedias y Exit)
+        // 3. Popups para puertas cerradas o desbloqueadas que SÍ forman parte del nivel actual
         string keyName = playerController.interactKey.ToString();
         foreach (ExitDoorController door in EnemyAndAmmoPoolManager.Instance.AllActiveDoors)
         {
             if (door == null || !door.gameObject.activeInHierarchy) continue;
             if (door.estadoActual == ExitDoorController.EstadoPuerta.Abierta ||
-                door.estadoActual == ExitDoorController.EstadoPuerta.PasoLibreAbierta)
+                door.estadoActual == ExitDoorController.EstadoPuerta.PasoLibreAbierta ||
+                door.estadoActual == ExitDoorController.EstadoPuerta.SelladaInactiva)
                 continue;
 
             float distToDoor = Vector3.Distance(playerPos, door.transform.position);
