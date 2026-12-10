@@ -286,6 +286,7 @@ public class ExitDoorController : MonoBehaviour, IInteractable
         {
             currentState = DoorState.UnlockedBlinking;
             SetOutlineVisible(true);
+            GameEvents.RaiseStatusMessage($"Puerta desbloqueada: {doorDisplayName}");
             Debug.Log($"[Door] Puerta '{doorDisplayName}' desbloqueada ({collectedCount}/{requiredKeysForThisDoor}).");
         }
     }
@@ -293,8 +294,16 @@ public class ExitDoorController : MonoBehaviour, IInteractable
     /// <inheritdoc />
     public bool TryInteract(Vector3 interactorPosition, PlayerPrototypeController player)
     {
-        if (!CanInteract || player == null) return false;
+        if (player == null) return false;
         if (Vector3.Distance(transform.position, interactorPosition) > interactionDistance) return false;
+
+        if (currentState == DoorState.SealedInactive)
+        {
+            GameEvents.RaiseStatusMessage("Puerta sellada");
+            return true;
+        }
+
+        if (!CanInteract) return false;
 
         int collected = player.GetCollectedKeysForDoor(doorID);
         if (collected >= requiredKeysForThisDoor && currentState == DoorState.UnlockedBlinking)
@@ -311,11 +320,13 @@ public class ExitDoorController : MonoBehaviour, IInteractable
             else
             {
                 OpenIntermediatePassage(false);
+                GameEvents.RaiseStatusMessage($"Puerta abierta: {doorDisplayName}");
                 Debug.Log($"[Door] Puerta intermedia '{doorDisplayName}' abierta.");
             }
             return true;
         }
 
+        GameEvents.RaiseStatusMessage($"{doorDisplayName}: faltan llaves ({collected}/{requiredKeysForThisDoor})");
         Debug.Log($"[Door] '{doorDisplayName}' bloqueada ({collected}/{requiredKeysForThisDoor}).");
         return false;
     }

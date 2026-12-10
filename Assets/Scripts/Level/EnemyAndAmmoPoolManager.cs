@@ -194,6 +194,9 @@ public class EnemyAndAmmoPoolManager : MonoBehaviour
     /// <summary>Colección de solo lectura de todas las puertas registradas en la escena.</summary>
     public IReadOnlyList<ExitDoorController> AllActiveDoors => allMapDoors;
 
+    /// <summary>Colección de solo lectura de las zonas registradas en el mapa.</summary>
+    public IReadOnlyList<ZoneRoomNode> MapZones => mapZones;
+
     #endregion
 
     #region Ciclo de Vida Unity
@@ -488,6 +491,7 @@ public class EnemyAndAmmoPoolManager : MonoBehaviour
     public void CompleteCurrentLevelOrVictory()
     {
         GameEvents.RaiseLevelCompleted(currentLevel);
+
         if (endlessLevelProgression)
         {
             int nextLevel = currentLevel + 1;

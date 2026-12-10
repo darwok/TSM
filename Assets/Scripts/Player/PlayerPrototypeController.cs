@@ -310,6 +310,7 @@ public class PlayerPrototypeController : MonoBehaviour
         {
             ammo += ammoPerPickup;
             GameEvents.RaiseAmmoChanged(ammo);
+            GameEvents.RaiseStatusMessage($"Recolectado: Ammo (+{ammoPerPickup})");
 
             if (EnemyAndAmmoPoolManager.Instance != null)
             {
@@ -334,8 +335,10 @@ public class PlayerPrototypeController : MonoBehaviour
                 targetObj.SetActive(false);
             }
 
+            string collectedLabel = (keyItem != null && !string.IsNullOrEmpty(keyItem.keyDisplayName)) ? keyItem.keyDisplayName : "Key Piece";
             int updatedCount = GetCollectedKeysForDoor(doorID) + 1;
             keysPerDoor[doorID] = updatedCount;
+            GameEvents.RaiseStatusMessage($"Recolectado: {collectedLabel}");
 
             GameEvents.RaiseDoorKeyProgressChanged(doorID, updatedCount, requiredKeyPieces);
 

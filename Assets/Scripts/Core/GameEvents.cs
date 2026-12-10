@@ -46,6 +46,9 @@ public static class GameEvents
     /// <summary>Notifica la finalización de la partida (true = victoria, false = derrota).</summary>
     public static event Action<bool> OnGameEnded;
 
+    /// <summary>Notifica un mensaje breve de estado para mostrar temporalmente en el HUD.</summary>
+    public static event Action<string> OnStatusMessage;
+
     #endregion
 
     #region Métodos de Emisión
@@ -82,6 +85,9 @@ public static class GameEvents
 
     /// <summary>Emite el resultado de fin de partida.</summary>
     public static void RaiseGameEnded(bool playerWon) => OnGameEnded?.Invoke(playerWon);
+
+    /// <summary>Emite un mensaje temporal de estado para el jugador.</summary>
+    public static void RaiseStatusMessage(string message) => OnStatusMessage?.Invoke(message);
 
     #endregion
 }
