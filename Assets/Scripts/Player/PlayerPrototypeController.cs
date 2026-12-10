@@ -6,8 +6,9 @@ using UnityEngine.InputSystem.Controls;
 
 /// <summary>
 /// Controlador en primera persona del jugador basado en el New Input System de Unity.
-/// Gestiona desplazamiento, cámara, mecánica principal de destello luminoso, disparo,
-/// recolección por contacto, interacción mediante IInteractable y emisión de estímulos a ISensoryListener.
+/// Gestiona desplazamiento, cámara (con soporte de multiplicador de sensibilidad), destello luminoso,
+/// disparo, recolección por contacto, interacción mediante IInteractable, emisión de estímulos
+/// a ISensoryListener y reproducción de efectos sonoros a través de SoundList.
 /// </summary>
 [RequireComponent(typeof(CharacterController))]
 public class PlayerPrototypeController : MonoBehaviour
@@ -19,6 +20,10 @@ public class PlayerPrototypeController : MonoBehaviour
     private const float MOVEMENT_NOISE_THRESHOLD_SQR = 0.1f;
     private const float OFF_LIGHT_INTENSITY = 0f;
     private const float AUTO_PICKUP_TOUCH_RADIUS = 1.15f;
+    private const float SHOT_MIN_PITCH = 0.95f;
+    private const float SHOT_MAX_PITCH = 1.05f;
+    private const float STEP_MIN_PITCH = 0.94f;
+    private const float STEP_MAX_PITCH = 1.06f;
     private const string AMMO_TAG = "Ammo";
     private const string KEY_PIECE_TAG = "KeyPiece";
     private const string ALPHA_KEY_PREFIX = "alpha";
@@ -50,12 +55,15 @@ public class PlayerPrototypeController : MonoBehaviour
     [Tooltip("Cantidad de piezas de llave requeridas por puerta cerrada.")]
     public int requiredKeyPieces = 3;
 
-    [Header("Movimiento y Cámara")]
+    [Header("Movimiento, Cámara y Audio de Pasos")]
     [Tooltip("Velocidad de desplazamiento lineal en metros por segundo.")]
     public float moveSpeed = 5f;
 
-    [Tooltip("Factor de sensibilidad para la rotación de cámara.")]
+    [Tooltip("Factor base de sensibilidad para la rotación de cámara.")]
     public float lookSensitivity = 0.15f;
+
+    [Tooltip("Intervalo en segundos entre sonidos de pasos mientras el jugador camina.")]
+    public float playerFootstepInterval = 0.52f;
 
     [Tooltip("Transform de la cámara en primera persona vinculada al jugador.")]
     public Transform playerCamera;
@@ -111,7 +119,12 @@ public class PlayerPrototypeController : MonoBehaviour
     private CharacterController controller;
     private float verticalRotation = 0f;
     private float nextFlashTime = 0f;
+    private float playerStepTimer = 0f;
+    private bool isInputLocked = false;
     private Coroutine lightCoroutine;
+
+    /// <summary>Cantidad total de piezas de llave recolectadas durante el nivel actual.</summary>
+    public int TotalKeysCollectedThisLevel { get; private set; }
 
     #endregion
 
@@ -151,7 +164,7 @@ public class PlayerPrototypeController : MonoBehaviour
         controller = GetComponent<CharacterController>();
 
 #if UNITY_STANDALONE || UNITY_EDITOR
-        if (lockCursorOnPC)
+        if (lockCursorOnPC && !isInputLocked && Time.timeScale > 0f)
         {
             Cursor.lockState = CursorLockMode.Locked;
             Cursor.visible = false;
@@ -168,7 +181,7 @@ public class PlayerPrototypeController : MonoBehaviour
 
     private void Update()
     {
-        if (Time.timeScale <= 0f) return;
+        if (isInputLocked || Time.timeScale <= 0f) return;
 
         ProcessMovement();
         ProcessCameraLook();
@@ -181,15 +194,25 @@ public class PlayerPrototypeController : MonoBehaviour
     #region API Pública
 
     /// <summary>
+    /// Bloquea o habilita el control del jugador durante pausas, tutoriales o pantallas de resumen.
+    /// </summary>
+    public void SetInputLocked(bool locked)
+    {
+        isInputLocked = locked;
+    }
+
+    /// <summary>
     /// Reposiciona al jugador en la coordenada de inicio del nivel sincronizando las físicas
-    /// del CharacterController y reinicia el inventario de piezas de llave.
+    /// del CharacterController y reinicia el inventario de piezas de llave del nivel.
     /// </summary>
     public void PrepareForNewLevel(Vector3 spawnPosition, int keysNeededPerDoor)
     {
         if (controller == null) controller = GetComponent<CharacterController>();
 
         keysPerDoor.Clear();
+        TotalKeysCollectedThisLevel = 0;
         requiredKeyPieces = keysNeededPerDoor;
+        playerStepTimer = 0f;
 
         if (controller != null) controller.enabled = false;
         transform.position = spawnPosition;
@@ -200,7 +223,7 @@ public class PlayerPrototypeController : MonoBehaviour
         GameEvents.RaiseExitKeyProgressChanged(0, requiredKeyPieces);
     }
 
-    /// <summary>Actualiza la sensibilidad de giro de cámara (compatible con controles de interfaz).</summary>
+    /// <summary>Actualiza la sensibilidad base de giro de cámara.</summary>
     public void SetMouseSensitivity(float newSensitivity)
     {
         lookSensitivity = newSensitivity;
@@ -212,22 +235,24 @@ public class PlayerPrototypeController : MonoBehaviour
         return keysPerDoor.TryGetValue(doorID, out int count) ? count : 0;
     }
 
-    /// <summary>Activa el destello principal de cámara y emite el estímulo correspondiente.</summary>
+    /// <summary>Activa el destello principal de cámara, reproduce el audio opcional y emite el estímulo.</summary>
     public void TriggerCameraFlash()
     {
         nextFlashTime = Time.time + flashCooldown;
         TriggerLightPulse(cameraFlashIntensity, cameraFlashDuration);
+        SoundList.Instance?.PlaySound(AudioNames.CAMERA_FLASH);
         EmitStimulus(StimulusType.CameraFlash, flashAlertRadius);
         GameEvents.RaiseFlashCooldownStarted(flashCooldown);
     }
 
-    /// <summary>Consume una unidad de munición, ejecuta el Raycast de disparo y emite un estímulo sonoro.</summary>
+    /// <summary>Consume una unidad de munición, ejecuta el Raycast de disparo y reproduce el sonido de disparo.</summary>
     public void FireWeapon()
     {
         ammo--;
         GameEvents.RaiseAmmoChanged(ammo);
 
         TriggerLightPulse(gunFlashIntensity, gunFlashDuration);
+        SoundList.Instance?.PlaySoundRandomPitch(AudioNames.PLAYER_SHOT, SHOT_MIN_PITCH, SHOT_MAX_PITCH);
 
         if (playerCamera != null)
         {
@@ -243,6 +268,12 @@ public class PlayerPrototypeController : MonoBehaviour
         }
 
         EmitStimulus(StimulusType.Gunshot, gunshotAlertRadius);
+    }
+
+    /// <summary>Reproduce el efecto sonoro de recarga del arma.</summary>
+    public void PlayReloadSound()
+    {
+        SoundList.Instance?.PlaySound(AudioNames.PLAYER_RELOADING);
     }
 
     /// <summary>Busca puertas u objetos IInteractable cercanos e intenta activar el primero válido.</summary>
@@ -274,6 +305,17 @@ public class PlayerPrototypeController : MonoBehaviour
         if (moveInput.sqrMagnitude > MOVEMENT_NOISE_THRESHOLD_SQR)
         {
             EmitStimulus(StimulusType.Footstep, walkNoiseRadius);
+
+            playerStepTimer += Time.deltaTime;
+            if (playerStepTimer >= playerFootstepInterval)
+            {
+                playerStepTimer = 0f;
+                SoundList.Instance?.PlaySoundRandomPitch(AudioNames.PLAYER_STEPS, STEP_MIN_PITCH, STEP_MAX_PITCH);
+            }
+        }
+        else
+        {
+            playerStepTimer = playerFootstepInterval * 0.5f;
         }
     }
 
@@ -281,7 +323,8 @@ public class PlayerPrototypeController : MonoBehaviour
     {
         if (lookAction == null || playerCamera == null) return;
 
-        Vector2 lookInput = lookAction.action.ReadValue<Vector2>() * lookSensitivity;
+        float effectiveSensitivity = lookSensitivity * LG_SensitivityControl.CurrentMultiplier;
+        Vector2 lookInput = lookAction.action.ReadValue<Vector2>() * effectiveSensitivity;
         verticalRotation = Mathf.Clamp(verticalRotation - lookInput.y, MIN_VERTICAL_LOOK_ANGLE, MAX_VERTICAL_LOOK_ANGLE);
 
         playerCamera.localRotation = Quaternion.Euler(verticalRotation, 0f, 0f);
@@ -308,9 +351,16 @@ public class PlayerPrototypeController : MonoBehaviour
 
         if (targetObj.CompareTag(AMMO_TAG))
         {
+            bool wasEmpty = ammo <= 0;
             ammo += ammoPerPickup;
             GameEvents.RaiseAmmoChanged(ammo);
             GameEvents.RaiseStatusMessage($"Recolectado: Ammo (+{ammoPerPickup})");
+
+            SoundList.Instance?.PlaySound(AudioNames.AMMO_PICKUP);
+            if (wasEmpty)
+            {
+                PlayReloadSound();
+            }
 
             if (EnemyAndAmmoPoolManager.Instance != null)
             {
@@ -338,13 +388,18 @@ public class PlayerPrototypeController : MonoBehaviour
             string collectedLabel = (keyItem != null && !string.IsNullOrEmpty(keyItem.keyDisplayName)) ? keyItem.keyDisplayName : "Key Piece";
             int updatedCount = GetCollectedKeysForDoor(doorID) + 1;
             keysPerDoor[doorID] = updatedCount;
-            GameEvents.RaiseStatusMessage($"Recolectado: {collectedLabel}");
+            TotalKeysCollectedThisLevel++;
 
+            bool isExitKey = EnemyAndAmmoPoolManager.Instance != null &&
+                             EnemyAndAmmoPoolManager.Instance.exitDoor != null &&
+                             doorID == EnemyAndAmmoPoolManager.Instance.exitDoor.doorID;
+
+            SoundList.Instance?.PlaySound(isExitKey ? AudioNames.EXIT_KEY_PICKUP : AudioNames.KEY_PICKUP);
+
+            GameEvents.RaiseStatusMessage($"Recolectado: {collectedLabel}");
             GameEvents.RaiseDoorKeyProgressChanged(doorID, updatedCount, requiredKeyPieces);
 
-            if (EnemyAndAmmoPoolManager.Instance != null &&
-                EnemyAndAmmoPoolManager.Instance.exitDoor != null &&
-                doorID == EnemyAndAmmoPoolManager.Instance.exitDoor.doorID)
+            if (isExitKey)
             {
                 GameEvents.RaiseExitKeyProgressChanged(updatedCount, requiredKeyPieces);
             }
@@ -365,19 +420,27 @@ public class PlayerPrototypeController : MonoBehaviour
 
     private void HandleInteractPerformed(InputAction.CallbackContext context)
     {
-        if (Time.timeScale <= 0f) return;
+        if (isInputLocked || Time.timeScale <= 0f) return;
         TryInteractNearby();
     }
 
     private void HandleFlashPerformed(InputAction.CallbackContext context)
     {
-        if (Time.timeScale <= 0f || Time.time < nextFlashTime) return;
+        if (isInputLocked || Time.timeScale <= 0f || Time.time < nextFlashTime) return;
         TriggerCameraFlash();
     }
 
     private void HandleShootPerformed(InputAction.CallbackContext context)
     {
-        if (Time.timeScale <= 0f || ammo <= 0) return;
+        if (isInputLocked || Time.timeScale <= 0f) return;
+
+        if (ammo <= 0)
+        {
+            SoundList.Instance?.PlaySound(AudioNames.EMPTY_GUN);
+            GameEvents.RaiseStatusMessage("Sin munición");
+            return;
+        }
+
         FireWeapon();
     }
 

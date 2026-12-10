@@ -6,7 +6,8 @@ using UnityEngine.Serialization;
 /// <summary>
 /// Controlador de puertas intermedias entre zonas y de la puerta de salida final (Exit).
 /// Implementa IInteractable, conserva una copia de la configuración inicial del Inspector para
-/// restaurarse entre niveles y gestiona el contorno luminoso parpadeante al desbloquearse.
+/// restaurarse entre niveles, gestiona el contorno luminoso parpadeante al desbloquearse
+/// y reproduce los efectos sonoros correspondientes al interactuar.
 /// </summary>
 public class ExitDoorController : MonoBehaviour, IInteractable
 {
@@ -286,8 +287,8 @@ public class ExitDoorController : MonoBehaviour, IInteractable
         {
             currentState = DoorState.UnlockedBlinking;
             SetOutlineVisible(true);
+            SoundList.Instance?.PlaySound(AudioNames.DOOR_UNLOCKED);
             GameEvents.RaiseStatusMessage($"Puerta desbloqueada: {doorDisplayName}");
-            Debug.Log($"[Door] Puerta '{doorDisplayName}' desbloqueada ({collectedCount}/{requiredKeysForThisDoor}).");
         }
     }
 
@@ -299,6 +300,7 @@ public class ExitDoorController : MonoBehaviour, IInteractable
 
         if (currentState == DoorState.SealedInactive)
         {
+            SoundList.Instance?.PlaySound(AudioNames.DOOR_LOCKED);
             GameEvents.RaiseStatusMessage("Puerta sellada");
             return true;
         }
@@ -308,6 +310,8 @@ public class ExitDoorController : MonoBehaviour, IInteractable
         int collected = player.GetCollectedKeysForDoor(doorID);
         if (collected >= requiredKeysForThisDoor && currentState == DoorState.UnlockedBlinking)
         {
+            SoundList.Instance?.PlaySound(AudioNames.DOOR_INTERACT);
+
             if (isFinalExitDoor)
             {
                 currentState = DoorState.Open;
@@ -321,13 +325,12 @@ public class ExitDoorController : MonoBehaviour, IInteractable
             {
                 OpenIntermediatePassage(false);
                 GameEvents.RaiseStatusMessage($"Puerta abierta: {doorDisplayName}");
-                Debug.Log($"[Door] Puerta intermedia '{doorDisplayName}' abierta.");
             }
             return true;
         }
 
+        SoundList.Instance?.PlaySound(AudioNames.DOOR_LOCKED);
         GameEvents.RaiseStatusMessage($"{doorDisplayName}: faltan llaves ({collected}/{requiredKeysForThisDoor})");
-        Debug.Log($"[Door] '{doorDisplayName}' bloqueada ({collected}/{requiredKeysForThisDoor}).");
         return false;
     }
 

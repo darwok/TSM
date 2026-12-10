@@ -1,9 +1,23 @@
 using System;
 
 /// <summary>
+/// Datos resumidos de un nivel recién completado para la pantalla de desglose entre niveles.
+/// </summary>
+public struct LevelSummaryData
+{
+    public int CompletedLevel;
+    public int ActiveZonesCount;
+    public int EnemiesDefeated;
+    public int TotalEnemies;
+    public int KeysCollected;
+    public int LevelBonusPoints;
+    public int TotalScore;
+}
+
+/// <summary>
 /// Bus centralizado de eventos del juego basado en el patrón Observer.
 /// Desacopla la comunicación entre el jugador, las puertas, la IA, el gestor de niveles,
-/// la puntuación (MonouGG SDK) y la interfaz (HUD).
+/// la puntuación (MonouGG SDK) y la interfaz (HUD y resumen de nivel).
 /// </summary>
 public static class GameEvents
 {
@@ -33,6 +47,9 @@ public static class GameEvents
 
     /// <summary>Notifica la superación de un nivel al abrir su puerta de salida (Exit).</summary>
     public static event Action<int> OnLevelCompleted;
+
+    /// <summary>Solicita mostrar el panel de resumen de resultados antes de iniciar el siguiente nivel.</summary>
+    public static event Action<LevelSummaryData> OnLevelSummaryRequested;
 
     /// <summary>Notifica la actualización de la puntuación total acumulada de la partida.</summary>
     public static event Action<int> OnScoreChanged;
@@ -73,6 +90,9 @@ public static class GameEvents
 
     /// <summary>Emite la superación del nivel especificado.</summary>
     public static void RaiseLevelCompleted(int completedLevel) => OnLevelCompleted?.Invoke(completedLevel);
+
+    /// <summary>Emite la solicitud de despliegue del resumen de resultados del nivel completado.</summary>
+    public static void RaiseLevelSummaryRequested(LevelSummaryData summaryData) => OnLevelSummaryRequested?.Invoke(summaryData);
 
     /// <summary>Emite el puntaje total acumulado actualizado.</summary>
     public static void RaiseScoreChanged(int totalScore) => OnScoreChanged?.Invoke(totalScore);

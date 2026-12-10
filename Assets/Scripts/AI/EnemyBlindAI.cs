@@ -4,8 +4,9 @@ using UnityEngine.Serialization;
 
 /// <summary>
 /// Contexto principal del agente enemigo basado en NavMeshAgent y una máquina de estados polimórfica (IEnemyState).
-/// Implementa ISensoryListener para reaccionar a estímulos ambientales sin acoplamiento directo con el jugador
-/// y gestiona la emisión de ondas visuales de pasos a ras del suelo.
+/// Implementa ISensoryListener para reaccionar a estímulos ambientales sin acoplamiento directo con el jugador,
+/// gestiona las ondas visuales de pasos y reproduce los efectos sonoros 3D de pasos (acelerados en persecución)
+/// y eliminación del enemigo.
 /// </summary>
 [RequireComponent(typeof(NavMeshAgent))]
 public class EnemyBlindAI : MonoBehaviour, ISensoryListener
@@ -15,6 +16,11 @@ public class EnemyBlindAI : MonoBehaviour, ISensoryListener
     private const float MOVING_VELOCITY_THRESHOLD_SQR = 0.05f;
     private const float GROUND_NAVMESH_SAMPLE_DISTANCE = 4f;
     private const float HALF_HEIGHT_FACTOR = 0.5f;
+    private const float PATROL_STEP_MIN_PITCH = 0.94f;
+    private const float PATROL_STEP_MAX_PITCH = 1.04f;
+    private const float CHASE_STEP_MIN_PITCH = 1.25f;
+    private const float CHASE_STEP_MAX_PITCH = 1.38f;
+    private const float AUDIO_SPATIAL_MIN_DISTANCE = 2f;
     private const string PLAYER_TAG = "Player";
 
     #endregion
@@ -43,23 +49,23 @@ public class EnemyBlindAI : MonoBehaviour, ISensoryListener
     [Tooltip("Distancia máxima en metros para ejecutar el ataque cuerpo a cuerpo.")]
     public float attackDistance = 1.6f;
 
-    [Header("Guía Visual de Pasos")]
+    [Header("Guía Visual y Sonora de Pasos")]
     [Tooltip("Habilita la emisión de ondas visuales en el suelo durante el desplazamiento.")]
     public bool emitVisualFootsteps = true;
 
-    [Tooltip("Transform opcional ubicado en los pies del modelo para anclar las ondas.")]
+    [Tooltip("Transform opcional ubicado en los pies del modelo para anclar las ondas y el audio.")]
     public Transform customFootPoint;
 
     [Tooltip("Desplazamiento vertical sobre el suelo para evitar superposición de polígonos (z-fighting).")]
     public float footstepGroundOffsetY = 0.03f;
 
-    [Tooltip("Intervalo en segundos entre ondas de paso durante el patrullaje.")]
+    [Tooltip("Intervalo en segundos entre pasos (visual y sonoro) durante el patrullaje.")]
     public float patrolFootstepInterval = 0.75f;
 
-    [Tooltip("Intervalo en segundos entre ondas de paso durante la persecución.")]
+    [Tooltip("Intervalo en segundos entre pasos (visual y sonoro) durante la persecución.")]
     public float chaseFootstepInterval = 0.42f;
 
-    [Tooltip("Distancia máxima respecto al jugador dentro de la cual se emiten ondas visuales.")]
+    [Tooltip("Distancia máxima respecto al jugador dentro de la cual se emiten ondas visuales y pasos audibles.")]
     public float audibleStepDistance = 14f;
 
     #endregion
@@ -129,7 +135,7 @@ public class EnemyBlindAI : MonoBehaviour, ISensoryListener
         }
 
         currentState?.Tick(this, Time.deltaTime);
-        UpdateFootstepRipples();
+        UpdateFootstepRipplesAndAudio();
     }
 
     #endregion
@@ -174,11 +180,19 @@ public class EnemyBlindAI : MonoBehaviour, ISensoryListener
     }
 
     /// <summary>
-    /// Procesa un impacto de arma de fuego y devuelve al agente al Object Pool.
+    /// Procesa un impacto de arma de fuego, reproduce el sonido 3D de eliminación y devuelve al agente al Object Pool.
     /// </summary>
     public void TakeShotDamage()
     {
         if (!gameObject.activeInHierarchy) return;
+
+        SoundList.Instance?.PlaySoundAtPosition(
+            AudioNames.ENEMY_DEATH,
+            transform.position,
+            1f,
+            -1f,
+            AUDIO_SPATIAL_MIN_DISTANCE,
+            audibleStepDistance);
 
         if (EnemyAndAmmoPoolManager.Instance != null)
         {
@@ -232,21 +246,17 @@ public class EnemyBlindAI : MonoBehaviour, ISensoryListener
 
     #endregion
 
-    #region Emisión de Ondas de Pasos y Utilidades
+    #region Emisión de Ondas, Audio 3D de Pasos y Utilidades
 
     /// <summary>
-    /// Controla la cadencia de ondas visuales en los pies cuando el agente se desplaza cerca del jugador.
+    /// Controla la cadencia de ondas visuales y audio posicional 3D de pasos.
+    /// Durante la persecución reduce el intervalo entre pasos y eleva el tono (pitch) para reflejar mayor velocidad.
     /// </summary>
-    private void UpdateFootstepRipples()
+    private void UpdateFootstepRipplesAndAudio()
     {
-        if (!emitVisualFootsteps || playerTransform == null || EnemyAndAmmoPoolManager.Instance == null)
-            return;
-
-        if (agent.velocity.sqrMagnitude < MOVING_VELOCITY_THRESHOLD_SQR)
-            return;
-
-        if (Vector3.Distance(transform.position, playerTransform.position) > audibleStepDistance)
-            return;
+        if (playerTransform == null) return;
+        if (agent.velocity.sqrMagnitude < MOVING_VELOCITY_THRESHOLD_SQR) return;
+        if (Vector3.Distance(transform.position, playerTransform.position) > audibleStepDistance) return;
 
         bool isChasing = (currentStateType == EnemyStateType.Chase);
         float interval = isChasing ? chaseFootstepInterval : patrolFootstepInterval;
@@ -256,7 +266,23 @@ public class EnemyBlindAI : MonoBehaviour, ISensoryListener
         {
             footstepTimer = 0f;
             Vector3 footPosition = GetGroundFootPosition();
-            EnemyAndAmmoPoolManager.Instance.SpawnFootstepRipple(footPosition, isChasing);
+
+            if (emitVisualFootsteps && EnemyAndAmmoPoolManager.Instance != null)
+            {
+                EnemyAndAmmoPoolManager.Instance.SpawnFootstepRipple(footPosition, isChasing);
+            }
+
+            float stepPitch = isChasing
+                ? Random.Range(CHASE_STEP_MIN_PITCH, CHASE_STEP_MAX_PITCH)
+                : Random.Range(PATROL_STEP_MIN_PITCH, PATROL_STEP_MAX_PITCH);
+
+            SoundList.Instance?.PlaySoundAtPosition(
+                AudioNames.ENEMY_STEPS,
+                footPosition,
+                1f,
+                stepPitch,
+                AUDIO_SPATIAL_MIN_DISTANCE,
+                audibleStepDistance);
         }
     }
 

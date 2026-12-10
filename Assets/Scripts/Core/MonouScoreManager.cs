@@ -1,26 +1,26 @@
 using UnityEngine;
 
 /// <summary>
-/// Gestor de puntuaci髇 de partida e integraci髇 desacoplada con el MonouGG Game Scraper SDK.
-/// Escucha los eventos de GameEvents para notificar autom醫icamente el inicio de partida (Starts),
-/// los incrementos parciales de puntuaci髇 (Advance) y el cierre con puntaje final (Finish).
+/// Gestor de puntuaci贸n de partida e integraci贸n desacoplada con el MonouGG Game Scraper SDK.
+/// Escucha los eventos de GameEvents para notificar autom谩ticamente el inicio de partida (Starts),
+/// los incrementos parciales de puntuaci贸n (Advance) y el cierre con puntaje final (Finish).
 /// </summary>
 public class MonouScoreManager : MonoBehaviour
 {
-    #region Configuraci髇 de Puntuaci髇 en Inspector
+    #region Configuraci贸n de Puntuaci贸n en Inspector
 
-    [Header("Puntos por Acci髇 (MonouGG Advance)")]
+    [Header("Puntos por Acci贸n (MonouGG Advance)")]
     [Tooltip("Puntos otorgados por cada pieza de llave recolectada.")]
     public int pointsPerKeyCollected = 25;
 
     [Tooltip("Puntos otorgados por cada enemigo eliminado.")]
     public int pointsPerEnemyDefeated = 50;
 
-    [Tooltip("Puntos base otorgados al completar un nivel (se multiplican por el n鷐ero de nivel superado).")]
+    [Tooltip("Puntos base otorgados al completar un nivel (se multiplican por el n煤mero de nivel superado).")]
     public int pointsPerLevelCompleted = 150;
 
-    [Header("Estado de Puntuaci髇 (Solo Lectura)")]
-    [Tooltip("Puntuaci髇 total acumulada durante la partida actual.")]
+    [Header("Estado de Puntuaci贸n (Solo Lectura)")]
+    [Tooltip("Puntuaci贸n total acumulada durante la partida actual.")]
     [SerializeField]
     private int totalScore = 0;
 
@@ -30,8 +30,11 @@ public class MonouScoreManager : MonoBehaviour
 
     private bool matchActive = false;
 
-    /// <summary>Puntuaci髇 total acumulada en la partida en curso.</summary>
+    /// <summary>Puntuaci贸n total acumulada en la partida en curso.</summary>
     public int TotalScore => totalScore;
+
+    /// <summary>Calcula el bono de puntos correspondiente a un nivel completado.</summary>
+    public int GetLevelCompletionBonus(int completedLevel) => pointsPerLevelCompleted * Mathf.Max(1, completedLevel);
 
     #endregion
 
@@ -57,7 +60,7 @@ public class MonouScoreManager : MonoBehaviour
 
     #endregion
 
-    #region Integraci髇 con MonouGG SDK
+    #region Integraci贸n con MonouGG SDK
 
     /// <summary>
     /// Reinicia el marcador local y notifica al SDK de MonouGG el inicio oficial de la partida.
@@ -66,13 +69,14 @@ public class MonouScoreManager : MonoBehaviour
     {
         totalScore = 0;
         matchActive = true;
+        MatchSessionStats.Reset();
         GameEvents.RaiseScoreChanged(totalScore);
 
         Monou.GameScraper.Starts();
     }
 
     /// <summary>
-    /// Registra puntos incrementales al recolectar una pieza de llave v醠ida.
+    /// Registra puntos incrementales al recolectar una pieza de llave v谩lida.
     /// </summary>
     private void HandleKeyCollected(int doorID, int collectedCount, int requiredCount)
     {
@@ -86,6 +90,7 @@ public class MonouScoreManager : MonoBehaviour
     private void HandleEnemyDefeated()
     {
         if (!matchActive) return;
+        MatchSessionStats.IncrementEnemiesDefeated();
         AwardPoints(pointsPerEnemyDefeated);
     }
 
@@ -95,7 +100,7 @@ public class MonouScoreManager : MonoBehaviour
     private void HandleLevelCompleted(int completedLevel)
     {
         if (!matchActive) return;
-        int levelBonus = pointsPerLevelCompleted * Mathf.Max(1, completedLevel);
+        int levelBonus = GetLevelCompletionBonus(completedLevel);
         AwardPoints(levelBonus);
     }
 
@@ -106,18 +111,21 @@ public class MonouScoreManager : MonoBehaviour
     {
         if (!matchActive) return;
         matchActive = false;
+        MatchSessionStats.SetMatchOutcome(playerWon);
+        MatchSessionStats.SetScore(totalScore);
 
         Monou.GameScraper.Finish(totalScore);
     }
 
     /// <summary>
-    /// Suma los puntos reci閚 obtenidos al total local y env韆 鷑icamente ese incremento a Advance(points).
+    /// Suma los puntos reci茅n obtenidos al total local y env铆a 煤nicamente ese incremento a Advance(points).
     /// </summary>
     private void AwardPoints(int earnedPoints)
     {
         if (earnedPoints <= 0) return;
 
         totalScore += earnedPoints;
+        MatchSessionStats.SetScore(totalScore);
         GameEvents.RaiseScoreChanged(totalScore);
 
         Monou.GameScraper.Advance(earnedPoints);

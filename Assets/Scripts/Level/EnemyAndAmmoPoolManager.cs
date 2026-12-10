@@ -4,8 +4,8 @@ using UnityEngine;
 
 /// <summary>
 /// Gestor central de Object Pools (enemigos, munición, llaves y ondas visuales), progresión de niveles
-/// y oleadas. Aplica el patrón Singleton y delega la generación del grafo a LevelGraphGenerator y
-/// el muestreo espacial a NavMeshSpawnUtility para mantener responsabilidades separadas (SOLID).
+/// y oleadas. Aplica el patrón Singleton, delega la generación del grafo a LevelGraphGenerator y
+/// coordina el despliegue opcional del resumen entre niveles (LevelSummaryController).
 /// </summary>
 public class EnemyAndAmmoPoolManager : MonoBehaviour
 {
@@ -97,6 +97,9 @@ public class EnemyAndAmmoPoolManager : MonoBehaviour
     [Tooltip("Si está activo, completar la salida avanza al siguiente nivel incrementando la dificultad.")]
     public bool endlessLevelProgression = true;
 
+    [Tooltip("Si está activo y existe un LevelSummaryController en la escena, pausa y muestra el resumen antes del siguiente nivel.")]
+    public bool showLevelSummaryBetweenLevels = true;
+
     [Tooltip("Probabilidad (0 a 1) de que una conexión entre dos zonas se habilite como paso libre sin llave.")]
     [Range(0f, 0.65f)]
     public float freeOpenConnectionChance = 0.3f;
@@ -179,10 +182,12 @@ public class EnemyAndAmmoPoolManager : MonoBehaviour
 
     private ExitDoorController dedicatedExitDoor;
     private PlayerPrototypeController cachedPlayerController;
+    private MonouScoreManager cachedScoreManager;
     private int totalEnemiesSpawnedSoFar = 0;
     private int totalEnemiesDefeated = 0;
     private float waveTimer = 0f;
     private bool isGameEnded = false;
+    private bool isAwaitingLevelSummary = false;
     private float currentEnemySpeedMultiplier = 1f;
 
     /// <summary>Colección de solo lectura de las cajas de munición del Object Pool.</summary>
@@ -221,6 +226,7 @@ public class EnemyAndAmmoPoolManager : MonoBehaviour
         Time.timeScale = 1f;
 
         ResolvePlayerReference();
+        cachedScoreManager = FindFirstObjectByType<MonouScoreManager>();
         CollectSceneZonesAndDoors();
         LogInitialMapGraph();
         InitializeObjectPools();
@@ -230,7 +236,8 @@ public class EnemyAndAmmoPoolManager : MonoBehaviour
 
     private void Update()
     {
-        if (isGameEnded || !useWaveTimer || totalEnemiesSpawnedSoFar >= maxTotalEnemies) return;
+        if (isGameEnded || isAwaitingLevelSummary || !useWaveTimer || totalEnemiesSpawnedSoFar >= maxTotalEnemies)
+            return;
 
         waveTimer += Time.deltaTime;
         if (waveTimer >= timeBetweenWaves)
@@ -243,9 +250,6 @@ public class EnemyAndAmmoPoolManager : MonoBehaviour
 
     #region Inicialización de Escena y Pools
 
-    /// <summary>
-    /// Resuelve la referencia raíz al controlador del jugador independientemente de la jerarquía asignada.
-    /// </summary>
     private void ResolvePlayerReference()
     {
         if (playerTransform != null)
@@ -271,10 +275,6 @@ public class EnemyAndAmmoPoolManager : MonoBehaviour
         }
     }
 
-    /// <summary>
-    /// Recopila zonas y puertas de la escena, captura la configuración original de cada puerta
-    /// e identifica la puerta Exit dedicada antes de iniciar el primer nivel.
-    /// </summary>
     private void CollectSceneZonesAndDoors()
     {
         mapZones.RemoveAll(z => z == null);
@@ -350,17 +350,9 @@ public class EnemyAndAmmoPoolManager : MonoBehaviour
             string zB = door.connectedZoneB != null ? door.connectedZoneB.zoneDisplayName : "NULL";
             bool isDedicated = (door == dedicatedExitDoor);
             Debug.Log($"  [Puerta] '{door.name}' (ID={door.doorID}, Nombre='{door.doorDisplayName}') | A={zA} <-> B={zB} | ExitDedicada={isDedicated}");
-
-            if (!isDedicated && door.connectedZoneA != null && door.connectedZoneB != null && door.connectedZoneA == door.connectedZoneB)
-            {
-                Debug.LogError($"[Grafo ERROR] La puerta '{door.name}' referencia la misma zona ({zA}) en ambos extremos.");
-            }
         }
     }
 
-    /// <summary>
-    /// Pre-instancia todas las entidades reutilizables de los Object Pools al inicio de la escena.
-    /// </summary>
     private void InitializeObjectPools()
     {
         int enemyCapacity = baseMaxEnemies + (extraEnemiesPerLevel * EXTRA_ENEMY_POOL_LEVELS);
@@ -436,9 +428,11 @@ public class EnemyAndAmmoPoolManager : MonoBehaviour
     {
         currentLevel = Mathf.Max(1, levelNumber);
         isGameEnded = false;
+        isAwaitingLevelSummary = false;
         waveTimer = 0f;
         totalEnemiesSpawnedSoFar = 0;
         totalEnemiesDefeated = 0;
+        MatchSessionStats.SetLevel(currentLevel);
 
         DeactivateAllPooledEntities();
         ConfigureDifficultyForLevel(currentLevel);
@@ -486,22 +480,70 @@ public class EnemyAndAmmoPoolManager : MonoBehaviour
     }
 
     /// <summary>
-    /// Avanza al siguiente nivel si la progresión continua está habilitada o declara la victoria final.
+    /// Concluye el nivel actual, muestra el resumen de resultados si corresponde o avanza al siguiente nivel.
     /// </summary>
     public void CompleteCurrentLevelOrVictory()
     {
+        if (isAwaitingLevelSummary || isGameEnded) return;
+
         GameEvents.RaiseLevelCompleted(currentLevel);
 
-        if (endlessLevelProgression)
+        if (!endlessLevelProgression)
         {
-            int nextLevel = currentLevel + 1;
-            Debug.Log($"[Level] Nivel {currentLevel} completado. Iniciando nivel {nextLevel}.");
-            StartLevel(nextLevel);
+            TriggerVictory();
+            return;
+        }
+
+        LevelSummaryController summaryController = FindFirstObjectByType<LevelSummaryController>(FindObjectsInactive.Include);
+        if (showLevelSummaryBetweenLevels && summaryController != null)
+        {
+            isAwaitingLevelSummary = true;
+            Time.timeScale = 0f;
+            Cursor.lockState = CursorLockMode.None;
+            Cursor.visible = true;
+
+            cachedPlayerController?.SetInputLocked(true);
+            TimeManager.Instance?.SetCanPause(false);
+
+            LevelSummaryData summaryData = new LevelSummaryData
+            {
+                CompletedLevel = currentLevel,
+                ActiveZonesCount = Mathf.Max(1, activeZonesThisLevel.Count),
+                EnemiesDefeated = totalEnemiesDefeated,
+                TotalEnemies = maxTotalEnemies,
+                KeysCollected = cachedPlayerController != null ? cachedPlayerController.TotalKeysCollectedThisLevel : 0,
+                LevelBonusPoints = cachedScoreManager != null ? cachedScoreManager.GetLevelCompletionBonus(currentLevel) : 0,
+                TotalScore = cachedScoreManager != null ? cachedScoreManager.TotalScore : MatchSessionStats.LastTotalScore
+            };
+
+            GameEvents.RaiseLevelSummaryRequested(summaryData);
         }
         else
         {
-            TriggerVictory();
+            StartLevel(currentLevel + 1);
         }
+    }
+
+    /// <summary>
+    /// Reanuda la partida tras el panel de resumen de nivel e inicia el nivel siguiente.
+    /// </summary>
+    public void ProceedToNextLevel()
+    {
+        isAwaitingLevelSummary = false;
+        Time.timeScale = 1f;
+
+        if (cachedPlayerController != null)
+        {
+            cachedPlayerController.SetInputLocked(false);
+            if (cachedPlayerController.lockCursorOnPC)
+            {
+                Cursor.lockState = CursorLockMode.Locked;
+                Cursor.visible = false;
+            }
+        }
+
+        TimeManager.Instance?.SetCanPause(true);
+        StartLevel(currentLevel + 1);
     }
 
     /// <summary>Detiene la simulación y notifica victoria.</summary>
@@ -514,9 +556,12 @@ public class EnemyAndAmmoPoolManager : MonoBehaviour
     {
         if (isGameEnded) return;
         isGameEnded = true;
+        isAwaitingLevelSummary = false;
         Time.timeScale = 0f;
         Cursor.lockState = CursorLockMode.None;
         Cursor.visible = true;
+        cachedPlayerController?.SetInputLocked(true);
+        TimeManager.Instance?.SetCanPause(false);
         GameEvents.RaiseGameEnded(playerWon);
     }
 
@@ -592,7 +637,7 @@ public class EnemyAndAmmoPoolManager : MonoBehaviour
     /// <summary>Dispara la siguiente oleada de enemigos respetando el tope máximo del nivel.</summary>
     public void TriggerNextWave(Transform customZoneCenter = null)
     {
-        if (isGameEnded || totalEnemiesSpawnedSoFar >= maxTotalEnemies) return;
+        if (isGameEnded || isAwaitingLevelSummary || totalEnemiesSpawnedSoFar >= maxTotalEnemies) return;
 
         waveTimer = 0f;
         int countToSpawn = Mathf.Min(enemiesPerWave, maxTotalEnemies - totalEnemiesSpawnedSoFar);
