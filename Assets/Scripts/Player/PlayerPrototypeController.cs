@@ -7,8 +7,8 @@ using UnityEngine.InputSystem.Controls;
 /// <summary>
 /// Controlador en primera persona del jugador basado en el New Input System de Unity.
 /// Gestiona desplazamiento, cámara (con soporte de multiplicador de sensibilidad), destello luminoso,
-/// disparo, recolección por contacto, interacción mediante IInteractable, emisión de estímulos
-/// a ISensoryListener y reproducción de efectos sonoros a través de SoundList.
+/// disparo (con registro táctico de riesgo), recolección por contacto, interacción mediante IInteractable,
+/// emisión de estímulos a ISensoryListener y reproducción de efectos sonoros a través de SoundList.
 /// </summary>
 [RequireComponent(typeof(CharacterController))]
 public class PlayerPrototypeController : MonoBehaviour
@@ -245,7 +245,7 @@ public class PlayerPrototypeController : MonoBehaviour
         GameEvents.RaiseFlashCooldownStarted(flashCooldown);
     }
 
-    /// <summary>Consume una unidad de munición, ejecuta el Raycast de disparo y reproduce el sonido de disparo.</summary>
+    /// <summary>Consume una unidad de munición, ejecuta el Raycast de disparo, actualiza el mapa de riesgo y emite alerta.</summary>
     public void FireWeapon()
     {
         ammo--;
@@ -267,6 +267,7 @@ public class PlayerPrototypeController : MonoBehaviour
             }
         }
 
+        TacticalEnvironmentEvaluator.Instance?.RegisterGunshotZone(transform.position);
         EmitStimulus(StimulusType.Gunshot, gunshotAlertRadius);
     }
 

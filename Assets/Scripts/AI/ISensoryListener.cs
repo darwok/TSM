@@ -8,7 +8,8 @@ public enum StimulusType
 {
     Footstep,
     CameraFlash,
-    Gunshot
+    Gunshot,
+    DoorInteract
 }
 
 /// <summary>

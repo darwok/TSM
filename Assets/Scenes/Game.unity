@@ -75885,7 +75885,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!4 &1262231960
 Transform:
   m_ObjectHideFlags: 0
@@ -86733,7 +86733,7 @@ Light:
   m_Type: 2
   m_Color: {r: 1, g: 1, b: 1, a: 1}
   m_Intensity: 0
-  m_Range: 12
+  m_Range: 18
   m_SpotAngle: 30
   m_InnerSpotAngle: 21.80208
   m_CookieSize2D: {x: 0.5, y: 0.5}
@@ -110682,10 +110682,10 @@ MonoBehaviour:
   flashLight: {fileID: 1349826936}
   cameraFlashDuration: 2.5
   cameraFlashIntensity: 8
-  flashCooldown: 3.7
+  flashCooldown: 4.5
   ammo: 5
   ammoPerPickup: 3
-  gunFlashDuration: 0.08
+  gunFlashDuration: 0.06
   gunFlashIntensity: 7
   shootRange: 20
   walkNoiseRadius: 4

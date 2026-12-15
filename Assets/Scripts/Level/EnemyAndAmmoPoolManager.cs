@@ -4,8 +4,9 @@ using UnityEngine;
 
 /// <summary>
 /// Gestor central de Object Pools (enemigos, munición, llaves y ondas visuales), progresión de niveles
-/// y oleadas. Aplica el patrón Singleton, delega la generación del grafo a LevelGraphGenerator y
-/// coordina el despliegue opcional del resumen entre niveles (LevelSummaryController).
+/// y oleadas. Aplica el patrón Singleton, delega la generación del grafo a LevelGraphGenerator,
+/// garantiza la presencia de los gestores de IA avanzada (TacticalEnvironmentEvaluator,
+/// HordeTacticalCoordinator y AIDebugOverlay) y coordina el despliegue del resumen entre niveles.
 /// </summary>
 public class EnemyAndAmmoPoolManager : MonoBehaviour
 {
@@ -214,6 +215,8 @@ public class EnemyAndAmmoPoolManager : MonoBehaviour
             return;
         }
         Instance = this;
+
+        EnsureAdvancedAISystemsPresent();
     }
 
     private void OnDestroy()
@@ -248,7 +251,29 @@ public class EnemyAndAmmoPoolManager : MonoBehaviour
 
     #endregion
 
-    #region Inicialización de Escena y Pools
+    #region Inicialización de Escena, Sistemas de IA y Pools
+
+    /// <summary>
+    /// Garantiza que los componentes tácticos y multiagente existan en escena aunque no se hayan
+    /// asignado manualmente en el Inspector.
+    /// </summary>
+    private void EnsureAdvancedAISystemsPresent()
+    {
+        if (FindFirstObjectByType<TacticalEnvironmentEvaluator>() == null)
+        {
+            gameObject.AddComponent<TacticalEnvironmentEvaluator>();
+        }
+
+        if (FindFirstObjectByType<HordeTacticalCoordinator>() == null)
+        {
+            gameObject.AddComponent<HordeTacticalCoordinator>();
+        }
+
+        if (FindFirstObjectByType<AIDebugOverlay>() == null)
+        {
+            gameObject.AddComponent<AIDebugOverlay>();
+        }
+    }
 
     private void ResolvePlayerReference()
     {
@@ -421,8 +446,8 @@ public class EnemyAndAmmoPoolManager : MonoBehaviour
     #region Ciclo de Niveles y Progresión
 
     /// <summary>
-    /// Reinicia los pools, calcula el escalado de dificultad, genera el grafo del nivel
-    /// y despliega la oleada inicial de enemigos y cajas de munición.
+    /// Reinicia los pools y la pizarra multiagente, calcula el escalado de dificultad, genera el grafo
+    /// del nivel y despliega la oleada inicial de enemigos y cajas de munición.
     /// </summary>
     public void StartLevel(int levelNumber)
     {
@@ -435,6 +460,7 @@ public class EnemyAndAmmoPoolManager : MonoBehaviour
         MatchSessionStats.SetLevel(currentLevel);
 
         DeactivateAllPooledEntities();
+        HordeTacticalCoordinator.Instance?.ResetForNewLevel();
         ConfigureDifficultyForLevel(currentLevel);
 
         int targetZonesCount = Mathf.Clamp(currentLevel, 1, Mathf.Min(maxZonesCap, Mathf.Max(1, mapZones.Count)));

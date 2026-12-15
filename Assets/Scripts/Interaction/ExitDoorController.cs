@@ -6,8 +6,8 @@ using UnityEngine.Serialization;
 /// <summary>
 /// Controlador de puertas intermedias entre zonas y de la puerta de salida final (Exit).
 /// Implementa IInteractable, conserva una copia de la configuración inicial del Inspector para
-/// restaurarse entre niveles, gestiona el contorno luminoso parpadeante al desbloquearse
-/// y reproduce los efectos sonoros correspondientes al interactuar.
+/// restaurarse entre niveles, gestiona el contorno luminoso parpadeante al desbloquearse,
+/// emite un estímulo acústico DoorInteract al abrirse y reproduce los efectos sonoros correspondientes.
 /// </summary>
 public class ExitDoorController : MonoBehaviour, IInteractable
 {
@@ -19,6 +19,7 @@ public class ExitDoorController : MonoBehaviour, IInteractable
     private const float OUTLINE_HALF_OFFSET = 0.5f;
     private const float WAVE_NORMALIZE_OFFSET = 1f;
     private const float WAVE_NORMALIZE_SCALE = 0.5f;
+    private const float DOOR_OPEN_NOISE_RADIUS = 11f;
 
     #endregion
 
@@ -324,6 +325,7 @@ public class ExitDoorController : MonoBehaviour, IInteractable
             else
             {
                 OpenIntermediatePassage(false);
+                EmitDoorOpenStimulus();
                 GameEvents.RaiseStatusMessage($"Puerta abierta: {doorDisplayName}");
             }
             return true;
@@ -332,6 +334,21 @@ public class ExitDoorController : MonoBehaviour, IInteractable
         SoundList.Instance?.PlaySound(AudioNames.DOOR_LOCKED);
         GameEvents.RaiseStatusMessage($"{doorDisplayName}: faltan llaves ({collected}/{requiredKeysForThisDoor})");
         return false;
+    }
+
+    private void EmitDoorOpenStimulus()
+    {
+        SensoryStimulus stimulus = new SensoryStimulus(transform.position, StimulusType.DoorInteract, DOOR_OPEN_NOISE_RADIUS);
+        Collider[] hits = Physics.OverlapSphere(transform.position, DOOR_OPEN_NOISE_RADIUS);
+
+        for (int i = 0; i < hits.Length; i++)
+        {
+            ISensoryListener listener = hits[i].GetComponent<ISensoryListener>();
+            if (listener != null && hits[i].gameObject.activeInHierarchy)
+            {
+                listener.OnStimulusDetected(stimulus);
+            }
+        }
     }
 
     #endregion
